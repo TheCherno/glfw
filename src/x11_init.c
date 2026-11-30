@@ -1232,6 +1232,7 @@ GLFWbool _glfwConnectX11(int platformID, _GLFWplatform* platform)
         .dragWindow = _glfwDragWindowX11,
         .startDragDrop = _glfwStartDragDropX11,
         .setDragDropIcon = _glfwSetDragDropIconX11,
+        .setDragDropPayload = _glfwSetDragDropPayloadX11,
         .setWindowMonitor = _glfwSetWindowMonitorX11,
         .windowFocused = _glfwWindowFocusedX11,
         .windowIconified = _glfwWindowIconifiedX11,

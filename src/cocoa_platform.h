@@ -197,6 +197,9 @@ typedef struct _GLFWlibraryNS
         char*           type;
         id              session;      // NSDraggingSession*, retained for setDragDropIcon
         GLFWbool        dropReceived;
+        // [Hazel] Whether glfwSetDragDropPayload put a format on the session's pasteboard, which
+        // makes the session one other applications can take.
+        GLFWbool        offersPayloads;
     } dragDropSession;
 } _GLFWlibraryNS;
 
@@ -246,6 +249,8 @@ void _glfwFocusWindowCocoa(_GLFWwindow* window);
 void _glfwDragWindowCocoa(_GLFWwindow* window);
 GLFWbool _glfwStartDragDropCocoa(_GLFWwindow* window, const char* type);
 GLFWbool _glfwSetDragDropIconCocoa(_GLFWwindow* window, const GLFWimage* image, int xhot, int yhot);
+GLFWbool _glfwSetDragDropPayloadCocoa(_GLFWwindow* window, const char* mime,
+                                      const void* data, size_t size);
 void _glfwSetWindowMonitorCocoa(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
 GLFWbool _glfwWindowFocusedCocoa(_GLFWwindow* window);
 GLFWbool _glfwWindowIconifiedCocoa(_GLFWwindow* window);

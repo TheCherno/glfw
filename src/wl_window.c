@@ -1946,8 +1946,13 @@ static void inputText(_GLFWwindow* window, uint32_t scancode)
     }
 }
 
+static void startArmedDragDrop(void);
+
 static void handleEvents(double* timeout)
 {
+    // [Hazel] Before anything is flushed, so the drag starts in the same flush it always has.
+    startArmedDragDrop();
+
 #if defined(GLFW_BUILD_LINUX_JOYSTICK)
     if (_glfw.joysticksInitialized)
         _glfwDetectJoystickConnectionLinux();
@@ -3035,7 +3040,9 @@ static void dataDeviceHandleEnter(void* userData,
         _GLFWwindow* window = wl_surface_get_user_data(surface);
         if (window->wl.surface == surface)
         {
-            if (_glfw.wl.offers[i].text_uri_list)
+            // [Hazel] A session of this application's own that also offers a file list to
+            // foreign clients is still that session here, not a file drop.
+            if (_glfw.wl.offers[i].text_uri_list && !_glfw.wl.offers[i].dragdrop)
             {
                 _glfw.wl.dragOffer = offer;
                 _glfw.wl.dragFocus = window;
@@ -3956,7 +3963,19 @@ void _glfwDragWindowWayland(_GLFWwindow* window)
     _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
 }
 
-static void endDragDropSession(void)
+// [Hazel] Destroys the source a foreign client took a drop from, once it's done reading.
+//
+static void releaseDroppedDragSource(void)
+{
+    if (_glfw.wl.droppedDragSource.source)
+        wl_data_source_destroy(_glfw.wl.droppedDragSource.source);
+    _glfw.wl.droppedDragSource.source = NULL;
+    _glfwFreeDragPayloads(&_glfw.wl.droppedDragSource.payloads);
+}
+
+// `dropped` says the compositor reported a drop (dnd_drop_performed or dnd_finished) rather than
+// a cancellation.
+static void endDragDropSession(GLFWbool dropped)
 {
     _GLFWwindow* window = _glfw.wl.dragDropSession.window;
 
@@ -3969,10 +3988,33 @@ static void endDragDropSession(void)
     // tracks a real GLFW_DRAGDROP_DROP landing on one of this application's own windows.
     GLFWbool consumed = _glfw.wl.dragDropSession.dropReceived;
 
-    wl_data_source_destroy(_glfw.wl.dragDropSession.source);
+    // [Hazel] When a session offering formats is dropped where something accepted it and it isn't
+    // one of this application's own windows, a foreign client took it, and reads it after this,
+    // so the source lives on until it's done. The same compositor's unconditional
+    // dnd_drop_performed is told apart by the target it last reported, which is none.
+    const GLFWbool consumedExternally =
+        !consumed && dropped && _glfw.wl.dragDropSession.targetAccepted &&
+        _glfw.wl.dragDropSession.payloads.count > 0;
+
+    if (consumedExternally)
+    {
+        releaseDroppedDragSource();
+        _glfw.wl.droppedDragSource.source = _glfw.wl.dragDropSession.source;
+        _glfw.wl.droppedDragSource.payloads = _glfw.wl.dragDropSession.payloads;
+    }
+    else
+    {
+        wl_data_source_destroy(_glfw.wl.dragDropSession.source);
+        _glfwFreeDragPayloads(&_glfw.wl.dragDropSession.payloads);
+    }
+
     _glfw.wl.dragDropSession.source = NULL;
+    _glfw.wl.dragDropSession.payloads.items = NULL;
+    _glfw.wl.dragDropSession.payloads.count = 0;
     _glfw.wl.dragDropSession.window = NULL;
     _glfw.wl.dragDropSession.dropReceived = GLFW_FALSE;
+    _glfw.wl.dragDropSession.started = GLFW_FALSE;
+    _glfw.wl.dragDropSession.targetAccepted = GLFW_FALSE;
     _glfw_free(_glfw.wl.dragDropSession.type);
     _glfw.wl.dragDropSession.type = NULL;
 
@@ -3998,42 +4040,92 @@ static void endDragDropSession(void)
         _glfw.wl.pointerButtonsDown--;
     if (window)
     {
-        _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED : GLFW_DRAGDROP_CANCELLED);
+        _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED
+                                  : consumedExternally ? GLFW_DRAGDROP_CONSUMED_EXTERNALLY
+                                  : GLFW_DRAGDROP_CANCELLED);
         _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
     }
 }
 
 static void dragDropSourceHandleTarget(void* data,
                                        struct wl_data_source* source,
-                                       const char* mime) { (void)data; (void)source; (void)mime; }
+                                       const char* mime)
+{
+    (void)data;
+
+    // [Hazel] Whichever type it names: a bridge to another display server, like KWin's for
+    // Xwayland clients, accepts on its client's behalf with any type it's offered, and asks for
+    // the format its client wants once the drop happens.
+    if (source == _glfw.wl.dragDropSession.source)
+        _glfw.wl.dragDropSession.targetAccepted = mime != NULL;
+}
 
 static void dragDropSourceHandleSend(void* data, struct wl_data_source* source,
                                      const char* mime, int32_t fd)
 {
-    // No payload is transferred -- this source exists only for real per-surface
-    // enter/motion/leave/drop routing (see glfwStartDragDrop's own comment).
-    (void)data; (void)source; (void)mime;
+    (void)data;
+
+    // [Hazel] A drop on one of this application's own windows carries no payload -- the session's
+    // own type only routes enter/motion/leave/drop (see glfwStartDragDrop's own comment). A
+    // foreign client reads one of the formats glfwSetDragDropPayload offered.
+    const _GLFWdragpayloads* payloads = NULL;
+    if (source == _glfw.wl.dragDropSession.source)
+        payloads = &_glfw.wl.dragDropSession.payloads;
+    else if (source == _glfw.wl.droppedDragSource.source)
+        payloads = &_glfw.wl.droppedDragSource.payloads;
+
+    const _GLFWclipboarditem* item = payloads ? _glfwFindDragPayload(payloads, mime) : NULL;
+    if (item)
+    {
+        const unsigned char* bytes = item->data;
+        size_t length = item->size;
+        while (length > 0)
+        {
+            const ssize_t result = write(fd, bytes, length);
+            if (result == -1)
+            {
+                if (errno == EINTR)
+                    continue;
+
+                _glfwInputError(GLFW_PLATFORM_ERROR,
+                                "Wayland: Error while writing a drop: %s",
+                                strerror(errno));
+                break;
+            }
+
+            length -= result;
+            bytes += result;
+        }
+    }
+
     close(fd);
 }
 
 static void dragDropSourceHandleCancelled(void* data, struct wl_data_source* source)
 {
-    (void)data; (void)source;
-    endDragDropSession();
+    (void)data;
+    if (source == _glfw.wl.droppedDragSource.source)
+        releaseDroppedDragSource();
+    else
+        endDragDropSession(GLFW_FALSE);
 }
 
 static void dragDropSourceHandleDndDropPerformed(void* data, struct wl_data_source* source)
 {
-    (void)data; (void)source;
+    (void)data;
     // Clean up immediately; dnd_finished may not fire if the drop landed
     // on a foreign client. endDragDropSession is idempotent.
-    endDragDropSession();
+    if (source == _glfw.wl.dragDropSession.source)
+        endDragDropSession(GLFW_TRUE);
 }
 
 static void dragDropSourceHandleDndFinished(void* data, struct wl_data_source* source)
 {
-    (void)data; (void)source;
-    endDragDropSession();
+    (void)data;
+    if (source == _glfw.wl.droppedDragSource.source)
+        releaseDroppedDragSource();
+    else
+        endDragDropSession(GLFW_TRUE);
 }
 
 static void dragDropSourceHandleAction(void* data, struct wl_data_source* source,
@@ -4067,16 +4159,11 @@ GLFWbool _glfwStartDragDropWayland(_GLFWwindow* window, const char* type)
         return GLFW_FALSE;
 
     wl_data_source_add_listener(source, &dragDropSourceListener, NULL);
-    wl_data_source_offer(source, type);
-
-    // Without a negotiated action, v3+ compositors won't deliver
-    // dnd_drop_performed / dnd_finished.
-    if (wl_data_source_get_version(source) >= 3)
-        wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
 
     _glfw.wl.dragDropSession.source = source;
     _glfw.wl.dragDropSession.window = window;
     _glfw.wl.dragDropSession.type = _glfw_strdup(type);
+    _glfw.wl.dragDropSession.serial = _glfw.wl.pointerButtonSerial;
 
     // Created empty -- glfwSetDragDropIcon attaches a real buffer to it once the
     // application has rendered one, which can only happen after this call returns
@@ -4090,9 +4177,57 @@ GLFWbool _glfwStartDragDropWayland(_GLFWwindow* window, const char* type)
             wp_viewporter_get_viewport(_glfw.wl.viewporter, _glfw.wl.dragDropSession.iconSurface);
     }
 
-    wl_data_device_start_drag(_glfw.wl.dataDevice, source, window->wl.surface,
-                              _glfw.wl.dragDropSession.iconSurface, _glfw.wl.pointerButtonSerial);
+    // [Hazel] Armed only: start_drag goes out on the next event dispatch (startArmedDragDrop), so
+    // the formats glfwSetDragDropPayload offers alongside this the same frame reach the source
+    // before it's in use.
     return GLFW_TRUE;
+}
+
+// [Hazel] Sends the start_drag a glfwStartDragDrop armed, with the formats and actions offered
+// alongside it. Called at the top of every event dispatch.
+//
+static void startArmedDragDrop(void)
+{
+    struct wl_data_source* source = _glfw.wl.dragDropSession.source;
+    if (!source || _glfw.wl.dragDropSession.started)
+        return;
+
+    _glfw.wl.dragDropSession.started = GLFW_TRUE;
+
+    // The formats first and the session's own type last, as a client that takes the first type it
+    // understands, or a bridge that takes the first it's offered, should take one with data.
+    const _GLFWdragpayloads* payloads = &_glfw.wl.dragDropSession.payloads;
+    for (int i = 0;  i < payloads->count;  i++)
+        wl_data_source_offer(source, payloads->items[i].mime);
+    wl_data_source_offer(source, _glfw.wl.dragDropSession.type);
+
+    // Without a negotiated action, v3+ compositors won't deliver
+    // dnd_drop_performed / dnd_finished. [Hazel] A foreign client is offered a copy, the text or
+    // file staying where it is, while this application's own windows still take a move.
+    if (wl_data_source_get_version(source) >= 3)
+    {
+        uint32_t actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+        if (payloads->count > 0)
+            actions |= WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+        wl_data_source_set_actions(source, actions);
+    }
+
+    wl_data_device_start_drag(_glfw.wl.dataDevice, source,
+                              _glfw.wl.dragDropSession.window->wl.surface,
+                              _glfw.wl.dragDropSession.iconSurface,
+                              _glfw.wl.dragDropSession.serial);
+}
+
+GLFWbool _glfwSetDragDropPayloadWayland(_GLFWwindow* window, const char* mime,
+                                        const void* data, size_t size)
+{
+    // Armed only: a source's formats are fixed once start_drag has gone out.
+    if (!_glfw.wl.dragDropSession.source || _glfw.wl.dragDropSession.started)
+        return GLFW_FALSE;
+    if (_glfw.wl.dragDropSession.window != window)
+        return GLFW_FALSE;
+
+    return _glfwAddDragPayload(&_glfw.wl.dragDropSession.payloads, mime, data, size);
 }
 
 GLFWbool _glfwSetDragDropIconWayland(_GLFWwindow* window, const GLFWimage* image, int xhot, int yhot)

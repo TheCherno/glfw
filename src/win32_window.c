@@ -2654,11 +2654,11 @@ static size_t findBytes(const unsigned char* data, size_t size, const char* need
     return size;
 }
 
-// [Hazel] Wraps an HTML document in the header "HTML Format" carries: byte offsets of the document
-// and of the fragment to paste, here the body's contents, or the whole document without a body.
-// Returns NULL when out of memory.
+// [Hazel] The header holds byte offsets of the document and of the fragment to paste, here the
+// body's contents, or the whole document without a body. The result ends in a zero byte, which
+// `outSize` counts, as readers expect of the clipboard's copy.
 //
-static HGLOBAL createHtmlClipboardMemory(const unsigned char* html, size_t size)
+char* _glfwCreateHtmlFormatWin32(const unsigned char* html, size_t size, size_t* outSize)
 {
     size_t fragmentBegin = findBytes(html, size, "<body>");
     size_t fragmentEnd = findBytes(html, size, "</body>");
@@ -2688,8 +2688,22 @@ static HGLOBAL createHtmlClipboardMemory(const unsigned char* html, size_t size)
              headerSize + fragmentBegin, headerSize + fragmentEnd);
     memcpy(buffer + headerSize, html, size);
 
-    HGLOBAL object = createClipboardMemory(buffer, headerSize + size + 1);
-    _glfw_free(buffer);
+    *outSize = headerSize + size + 1;
+    return buffer;
+}
+
+// [Hazel] The "HTML Format" form of an HTML document in movable global memory, for SetClipboardData
+// to own. Returns NULL when out of memory.
+//
+static HGLOBAL createHtmlClipboardMemory(const unsigned char* html, size_t size)
+{
+    size_t formatSize = 0;
+    char* format = _glfwCreateHtmlFormatWin32(html, size, &formatSize);
+    if (!format)
+        return NULL;
+
+    HGLOBAL object = createClipboardMemory(format, formatSize);
+    _glfw_free(format);
     return object;
 }
 

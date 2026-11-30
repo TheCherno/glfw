@@ -861,6 +861,13 @@ typedef struct _GLFWlibraryX11
         double      enteredY;
         Window      iconWindow;
         Colormap    iconColormap;
+        // [Hazel] The formats glfwSetDragDropPayload offered other applications, which a target
+        // converts XdndSelection to after the drop.
+        _GLFWdragpayloads payloads;
+        // [Hazel] Whether an XdndEnter has gone out, after which the formats it listed are fixed.
+        GLFWbool    enterSent;
+        // [Hazel] Whether a foreign target's XdndFinished said it took the drop.
+        GLFWbool    foreignAccepted;
     } dragDropSession;
 
     struct {
@@ -985,6 +992,8 @@ void _glfwFocusWindowX11(_GLFWwindow* window);
 void _glfwDragWindowX11(_GLFWwindow* window);
 GLFWbool _glfwStartDragDropX11(_GLFWwindow* window, const char* type);
 GLFWbool _glfwSetDragDropIconX11(_GLFWwindow* window, const GLFWimage* image, int xhot, int yhot);
+GLFWbool _glfwSetDragDropPayloadX11(_GLFWwindow* window, const char* mime,
+                                    const void* data, size_t size);
 void _glfwSetWindowMonitorX11(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
 GLFWbool _glfwWindowFocusedX11(_GLFWwindow* window);
 GLFWbool _glfwWindowIconifiedX11(_GLFWwindow* window);

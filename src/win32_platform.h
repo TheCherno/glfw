@@ -543,6 +543,9 @@ GLFWbool _glfwStartDragDropWin32(_GLFWwindow* window, const char* type);
 GLFWbool _glfwSetDragDropIconWin32(_GLFWwindow* window, const GLFWimage* image, int xhot, int yhot);
 GLFWbool _glfwSetDragDropPayloadWin32(_GLFWwindow* window, const char* mime,
                                       const void* data, size_t size);
+// [Hazel] Wraps an HTML document in the header "HTML Format" carries, the form the clipboard and
+// a drag both transfer HTML in. Returns NULL when out of memory.
+char* _glfwCreateHtmlFormatWin32(const unsigned char* html, size_t size, size_t* outSize);
 // Registers/removes the OLE drop destination for a window (called at create/destroy).
 void _glfwRegisterDropTargetWin32(_GLFWwindow* window);
 void _glfwRevokeDropTargetWin32(_GLFWwindow* window);

@@ -4262,17 +4262,27 @@ GLFWAPI int glfwSetDragDropIcon(GLFWwindow* window, const GLFWimage* image, int 
  *
  *  `mime` is a MIME type and `data` must be that type's own wire form, which
  *  the platform layer translates into whatever the OS's own drag-and-drop
- *  mechanism transfers. Two are given that treatment:
+ *  mechanism transfers. Wayland and X11 drags carry MIME types themselves, so
+ *  there every format travels under its own name, with UTF-8 text also
+ *  offered as X11's `UTF8_STRING`. Elsewhere three are given that treatment:
  *
  *  - `text/uri-list`: RFC 2483 URI list, UTF-8, one URI per line, `#`
  *    comment lines ignored. `file:` URIs become a native file drag (Windows
- *    `CF_HDROP`), which is what a file manager or editor expects to receive.
+ *    `CF_HDROP`, one `NSURL` pasteboard item each on macOS), which is what a
+ *    file manager or editor expects to receive.
  *  - `text/plain;charset=utf-8` (or `text/plain`): UTF-8 text, transferred
- *    as the platform's own text flavour (Windows `CF_UNICODETEXT`).
+ *    as the platform's own text flavour (Windows `CF_UNICODETEXT`, macOS
+ *    `NSPasteboardTypeString`).
+ *  - `text/html`: a UTF-8 HTML document, transferred as the platform's own
+ *    HTML format (`HTML Format` with its offsets header on Windows,
+ *    `NSPasteboardTypeHTML` on macOS), as the clipboard does, so word
+ *    processors keep its formatting.
  *
  *  Any other `mime` is registered with the OS under that exact name and its
  *  bytes transferred verbatim, for an application-specific format a
- *  cooperating application already knows how to read.
+ *  cooperating application already knows how to read. On macOS, whose
+ *  pasteboard types are UTIs, the name is `org.glfw.mime.` followed by `mime`
+ *  with every character a UTI can't hold replaced by `-`.
  *
  *  Because a foreign application can now accept the drag, @ref
  *  GLFWdragendfun can report @ref GLFW_DRAGDROP_CONSUMED_EXTERNALLY, which a

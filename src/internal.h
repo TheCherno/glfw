@@ -332,6 +332,30 @@ typedef PFN_vkVoidFunction (APIENTRY * PFN_vkGetInstanceProcAddr)(VkInstance,con
 typedef VkResult (APIENTRY * PFN_vkEnumerateInstanceExtensionProperties)(const char*,uint32_t*,VkExtensionProperties*);
 #define vkGetInstanceProcAddr _glfw.vk.GetInstanceProcAddr
 
+// [Hazel] The UTF-8 text format, which platforms transfer as their own text format, and which
+// "text/plain" is taken to mean too; see glfwSetClipboardData.
+#define _GLFW_CLIPBOARD_TEXT_MIME "text/plain;charset=utf-8"
+
+// [Hazel] This is one format of the contents glfwSetClipboardData put on the clipboard: an owned
+// copy of a GLFWclipboarditem, its data followed by a zero byte as _glfwCopyClipboardBytes makes it.
+// A drag-and-drop session keeps the formats it offers the same way.
+//
+typedef struct _GLFWclipboarditem
+{
+    char*           mime;
+    unsigned char*  data;
+    size_t          size;
+} _GLFWclipboarditem;
+
+// [Hazel] The formats glfwSetDragDropPayload gave a drag-and-drop session to offer other
+// applications, kept by the platform layers that don't render them into an OS format up front.
+//
+typedef struct _GLFWdragpayloads
+{
+    _GLFWclipboarditem* items;
+    int                 count;
+} _GLFWdragpayloads;
+
 #include "platform.h"
 
 #define GLFW_NATIVE_INCLUDE_NONE
@@ -597,20 +621,6 @@ struct _GLFWwindow
     // This is defined in platform.h
     GLFW_PLATFORM_WINDOW_STATE
 };
-
-// [Hazel] The UTF-8 text format, which platforms transfer as their own text format, and which
-// "text/plain" is taken to mean too; see glfwSetClipboardData.
-#define _GLFW_CLIPBOARD_TEXT_MIME "text/plain;charset=utf-8"
-
-// [Hazel] This is one format of the contents glfwSetClipboardData put on the clipboard: an owned
-// copy of a GLFWclipboarditem, its data followed by a zero byte as _glfwCopyClipboardBytes makes it.
-//
-typedef struct _GLFWclipboarditem
-{
-    char*           mime;
-    unsigned char*  data;
-    size_t          size;
-} _GLFWclipboarditem;
 
 // Monitor structure
 //
@@ -1033,6 +1043,14 @@ unsigned char* _glfwCopyClipboardBytes(const void* data, size_t size);
 const _GLFWclipboarditem* _glfwFindClipboardItem(const char* mime);
 // [Hazel] Frees the formats glfwSetClipboardData put on the clipboard.
 void _glfwFreeClipboardItems(void);
+// [Hazel] Adds a copy of one format to `payloads`, replacing one of the same MIME type, with
+// "text/plain" kept as UTF-8 text as the clipboard keeps it. Returns GLFW_FALSE when out of memory.
+GLFWbool _glfwAddDragPayload(_GLFWdragpayloads* payloads, const char* mime,
+                             const void* data, size_t size);
+// [Hazel] Returns the format of `payloads` in `mime`, or NULL.
+const _GLFWclipboarditem* _glfwFindDragPayload(const _GLFWdragpayloads* payloads, const char* mime);
+// [Hazel] Frees every format of `payloads`, leaving it empty.
+void _glfwFreeDragPayloads(_GLFWdragpayloads* payloads);
 void _glfwFreeMonitor(_GLFWmonitor* monitor);
 void _glfwAllocGammaArrays(GLFWgammaramp* ramp, unsigned int size);
 void _glfwFreeGammaArrays(GLFWgammaramp* ramp);

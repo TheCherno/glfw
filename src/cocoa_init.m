@@ -510,6 +510,7 @@ GLFWbool _glfwConnectCocoa(int platformID, _GLFWplatform* platform)
         .dragWindow = _glfwDragWindowCocoa,
         .startDragDrop = _glfwStartDragDropCocoa,
         .setDragDropIcon = _glfwSetDragDropIconCocoa,
+        .setDragDropPayload = _glfwSetDragDropPayloadCocoa,
         .setWindowMonitor = _glfwSetWindowMonitorCocoa,
         .windowFocused = _glfwWindowFocusedCocoa,
         .windowIconified = _glfwWindowIconifiedCocoa,

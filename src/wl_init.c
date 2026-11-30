@@ -534,6 +534,7 @@ GLFWbool _glfwConnectWayland(int platformID, _GLFWplatform* platform)
         .dragWindow = _glfwDragWindowWayland,
         .startDragDrop = _glfwStartDragDropWayland,
         .setDragDropIcon = _glfwSetDragDropIconWayland,
+        .setDragDropPayload = _glfwSetDragDropPayloadWayland,
         .setWindowMonitor = _glfwSetWindowMonitorWayland,
         .windowFocused = _glfwWindowFocusedWayland,
         .windowIconified = _glfwWindowIconifiedWayland,
@@ -1036,6 +1037,10 @@ void _glfwTerminateWayland(void)
         wl_data_offer_destroy(_glfw.wl.dragOffer);
     if (_glfw.wl.selectionSource)
         wl_data_source_destroy(_glfw.wl.selectionSource);
+    // [Hazel] A drop a foreign client never finished reading.
+    if (_glfw.wl.droppedDragSource.source)
+        wl_data_source_destroy(_glfw.wl.droppedDragSource.source);
+    _glfwFreeDragPayloads(&_glfw.wl.droppedDragSource.payloads);
     if (_glfw.wl.dataDevice)
         wl_data_device_destroy(_glfw.wl.dataDevice);
     if (_glfw.wl.dataDeviceManager)

@@ -545,7 +545,24 @@ typedef struct _GLFWlibraryWayland
         // Set the moment dataDeviceHandleDrop actually fires GLFW_DRAGDROP_DROP -- see
         // endDragDropSession's own comment for why that's trusted over dnd_drop_performed.
         GLFWbool                         dropReceived;
+        // [Hazel] The formats glfwSetDragDropPayload offered other clients.
+        _GLFWdragpayloads                payloads;
+        // [Hazel] Whether start_drag has gone out. It waits for the next event dispatch, as a
+        // source's formats and actions can only be set before it.
+        GLFWbool                         started;
+        // [Hazel] The press start_drag goes out with, taken when the session was armed.
+        uint32_t                         serial;
+        // [Hazel] Whether the client under the cursor accepted any of the session's types, as the
+        // last wl_data_source.target said.
+        GLFWbool                         targetAccepted;
     } dragDropSession;
+
+    // [Hazel] A session's source a foreign client took the drop of, kept until that client has
+    // read it (dnd_finished, or cancelled), while a new session can start.
+    struct {
+        struct wl_data_source*          source;
+        _GLFWdragpayloads                payloads;
+    } droppedDragSource;
 
     // wl_data_device.drop carries no position of its own -- the last position
     // from a preceding wl_data_device.motion on the current dragFocus, reused
@@ -776,6 +793,8 @@ void _glfwFocusWindowWayland(_GLFWwindow* window);
 void _glfwDragWindowWayland(_GLFWwindow* window);
 GLFWbool _glfwStartDragDropWayland(_GLFWwindow* window, const char* type);
 GLFWbool _glfwSetDragDropIconWayland(_GLFWwindow* window, const GLFWimage* image, int xhot, int yhot);
+GLFWbool _glfwSetDragDropPayloadWayland(_GLFWwindow* window, const char* mime,
+                                        const void* data, size_t size);
 void _glfwSetWindowMonitorWayland(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
 GLFWbool _glfwWindowFocusedWayland(_GLFWwindow* window);
 GLFWbool _glfwWindowIconifiedWayland(_GLFWwindow* window);

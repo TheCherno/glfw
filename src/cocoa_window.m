@@ -367,12 +367,22 @@ static void updateRegisteredDraggedTypes(NSView* view)
 // destination both derive the pasteboard type from the same stored string
 // through this same function. The application-facing callbacks still carry the
 // original type verbatim.
+static NSString* privatePasteboardType(const char* prefix, const char* name);
+
 static NSString* sessionPasteboardType(void)
 {
-    char buffer[256] = "org.glfw.dragdrop.";
+    return privatePasteboardType("org.glfw.dragdrop.", _glfw.ns.dragDropSession.type);
+}
+
+// [Hazel] The mapping above for any name: `prefix` followed by `name` with every character a UTI
+// can't hold replaced.
+static NSString* privatePasteboardType(const char* prefix, const char* name)
+{
+    char buffer[256];
+    snprintf(buffer, sizeof(buffer), "%s", prefix);
     size_t length = strlen(buffer);
 
-    for (const char* c = _glfw.ns.dragDropSession.type;
+    for (const char* c = name;
          *c && length < sizeof(buffer) - 1;  c++)
     {
         if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
@@ -404,7 +414,8 @@ static GLFWbool draggingMatchesSession(id <NSDraggingInfo> sender)
 // OS drag machinery swallowed (the source view never sees the real mouseUp).
 // DragEnd first, release second -- the application's drag bookkeeping needs to
 // still be alive when the release arrives (see that function's own comment).
-static void endDragDropSessionCocoa(void)
+// [Hazel] `operation` is what the OS says the drop did.
+static void endDragDropSessionCocoa(NSDragOperation operation)
 {
     _GLFWwindow* window = _glfw.ns.dragDropSession.window;
 
@@ -412,6 +423,12 @@ static void endDragDropSessionCocoa(void)
         return;
 
     const GLFWbool consumed = _glfw.ns.dragDropSession.dropReceived;
+
+    // [Hazel] Only another application can take a session that offers formats without it being
+    // one of this application's own drops, so the OS's word is trusted for that alone.
+    const GLFWbool consumedExternally =
+        !consumed && _glfw.ns.dragDropSession.offersPayloads && operation != NSDragOperationNone;
+    _glfw.ns.dragDropSession.offersPayloads = GLFW_FALSE;
 
     [(NSDraggingSession*)_glfw.ns.dragDropSession.session release];
     _glfw.ns.dragDropSession.session = nil;
@@ -422,7 +439,9 @@ static void endDragDropSessionCocoa(void)
 
     if (window)
     {
-        _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED : GLFW_DRAGDROP_CANCELLED);
+        _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED
+                                  : consumedExternally ? GLFW_DRAGDROP_CONSUMED_EXTERNALLY
+                                  : GLFW_DRAGDROP_CANCELLED);
         _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
     }
 }
@@ -831,8 +850,13 @@ static void endDragDropSessionCocoa(void)
     // Within this application only: the session exists purely to route this
     // application's own drag across its own windows (glfwStartDragDrop) -- a
     // foreign application has no use for the type and must not accept it.
+    // [Hazel] Unless glfwSetDragDropPayload offered formats, which another application can take a
+    // copy of.
     if (context == NSDraggingContextWithinApplication)
         return NSDragOperationGeneric;
+
+    if (_glfw.ns.dragDropSession.offersPayloads)
+        return NSDragOperationCopy;
 
     return NSDragOperationNone;
 }
@@ -841,10 +865,11 @@ static void endDragDropSessionCocoa(void)
            endedAtPoint:(NSPoint)screenPoint
               operation:(NSDragOperation)operation
 {
-    // `operation` is deliberately unused: like wl_window.c's own dropReceived
-    // reasoning, only a real GLFW_DRAGDROP_DROP on one of this application's
-    // windows counts as consumed, not whatever the OS reports here.
-    endDragDropSessionCocoa();
+    // Like wl_window.c's own dropReceived reasoning, only a real
+    // GLFW_DRAGDROP_DROP on one of this application's windows counts as
+    // consumed, not whatever the OS reports here. [Hazel] `operation` decides
+    // only whether another application took a session that offered formats.
+    endDragDropSessionCocoa(operation);
 }
 
 - (BOOL)hasMarkedText
@@ -1587,6 +1612,88 @@ GLFWbool _glfwSetDragDropIconCocoa(_GLFWwindow* window, const GLFWimage* image, 
     }];
 
     [icon release];
+    return GLFW_TRUE;
+
+    } // autoreleasepool
+}
+
+// [Hazel] Each file or URL of an RFC 2483 URI list, skipping comment and empty lines.
+//
+static NSArray<NSURL*>* urlsFromURIList(const char* text, size_t size)
+{
+    NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+    NSString* list = [[[NSString alloc] initWithBytes:text
+                                               length:size
+                                             encoding:NSUTF8StringEncoding] autorelease];
+
+    for (NSString* line in [list componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]])
+    {
+        NSString* trimmed =
+            [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if ([trimmed length] == 0 || [trimmed hasPrefix:@"#"])
+            continue;
+
+        NSURL* url = [NSURL URLWithString:trimmed];
+        if (url)
+            [urls addObject:url];
+    }
+
+    return urls;
+}
+
+GLFWbool _glfwSetDragDropPayloadCocoa(_GLFWwindow* window, const char* mime,
+                                      const void* data, size_t size)
+{
+    @autoreleasepool {
+
+    if (_glfw.ns.dragDropSession.window != window || !_glfw.ns.dragDropSession.session)
+        return GLFW_FALSE;
+
+    // Written straight to the session's pasteboard, which a destination reads when the drag
+    // reaches it, so a format offered as the drag leaves this application is there in time.
+    NSPasteboard* pasteboard =
+        [(NSDraggingSession*)_glfw.ns.dragDropSession.session draggingPasteboard];
+
+    if (strcmp(mime, "text/uri-list") == 0)
+    {
+        // One pasteboard item per file or URL, which is how Finder and other destinations
+        // expect several of them.
+        NSArray<NSURL*>* urls = urlsFromURIList((const char*) data, size);
+        if ([urls count] == 0 || ![pasteboard writeObjects:urls])
+            return GLFW_FALSE;
+    }
+    else
+    {
+        NSPasteboardType type;
+        if (strcmp(mime, _GLFW_CLIPBOARD_TEXT_MIME) == 0 || strcmp(mime, "text/plain") == 0)
+            type = NSPasteboardTypeString;
+        else if (strcmp(mime, "text/html") == 0)
+            type = NSPasteboardTypeHTML;
+        else
+        {
+            // A pasteboard type has to be a UTI, so any other format goes under a private one
+            // made from its name, the way the session's own type does.
+            type = privatePasteboardType("org.glfw.mime.", mime);
+        }
+
+        [pasteboard addTypes:@[type] owner:nil];
+
+        BOOL written;
+        if (type == NSPasteboardTypeString)
+        {
+            NSString* text = [[[NSString alloc] initWithBytes:data
+                                                       length:size
+                                                     encoding:NSUTF8StringEncoding] autorelease];
+            written = text && [pasteboard setString:text forType:type];
+        }
+        else
+            written = [pasteboard setData:[NSData dataWithBytes:data length:size] forType:type];
+
+        if (!written)
+            return GLFW_FALSE;
+    }
+
+    _glfw.ns.dragDropSession.offersPayloads = GLFW_TRUE;
     return GLFW_TRUE;
 
     } // autoreleasepool

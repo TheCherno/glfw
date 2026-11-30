@@ -1565,6 +1565,73 @@ void _glfwFreeClipboardItems(void)
     _glfw.clipboard.itemCount = 0;
 }
 
+GLFWbool _glfwAddDragPayload(_GLFWdragpayloads* payloads, const char* mime,
+                             const void* data, size_t size)
+{
+    mime = canonicalClipboardMime(mime);
+
+    unsigned char* copy = _glfwCopyClipboardBytes(data, size);
+    if (!copy)
+        return GLFW_FALSE;
+
+    for (int i = 0;  i < payloads->count;  i++)
+    {
+        _GLFWclipboarditem* existing = payloads->items + i;
+        if (strcmp(existing->mime, mime) == 0)
+        {
+            _glfw_free(existing->data);
+            existing->data = copy;
+            existing->size = size;
+            return GLFW_TRUE;
+        }
+    }
+
+    char* mimeCopy = _glfw_strdup(mime);
+    _GLFWclipboarditem* grown = mimeCopy ?
+        _glfw_realloc(payloads->items, sizeof(_GLFWclipboarditem) * (size_t) (payloads->count + 1)) :
+        NULL;
+    if (!grown)
+    {
+        _glfw_free(mimeCopy);
+        _glfw_free(copy);
+        _glfwInputError(GLFW_OUT_OF_MEMORY, NULL);
+        return GLFW_FALSE;
+    }
+
+    grown[payloads->count].mime = mimeCopy;
+    grown[payloads->count].data = copy;
+    grown[payloads->count].size = size;
+    payloads->items = grown;
+    payloads->count++;
+    return GLFW_TRUE;
+}
+
+const _GLFWclipboarditem* _glfwFindDragPayload(const _GLFWdragpayloads* payloads, const char* mime)
+{
+    mime = canonicalClipboardMime(mime);
+
+    for (int i = 0;  i < payloads->count;  i++)
+    {
+        if (strcmp(payloads->items[i].mime, mime) == 0)
+            return payloads->items + i;
+    }
+
+    return NULL;
+}
+
+void _glfwFreeDragPayloads(_GLFWdragpayloads* payloads)
+{
+    for (int i = 0;  i < payloads->count;  i++)
+    {
+        _glfw_free(payloads->items[i].mime);
+        _glfw_free(payloads->items[i].data);
+    }
+
+    _glfw_free(payloads->items);
+    payloads->items = NULL;
+    payloads->count = 0;
+}
+
 GLFWAPI void glfwSetClipboardData(const GLFWclipboarditem* items, int count)
 {
     assert(count >= 0);

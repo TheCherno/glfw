@@ -905,6 +905,12 @@ static UINT renderPayload(const char* mime, const void* data, size_t size,
         *bytes = renderText((const char*) data, size, bytesSize);
         return *bytes ? CF_UNICODETEXT : 0;
     }
+    if (strcmp(mime, "text/html") == 0)
+    {
+        // The same format the clipboard puts HTML in, which word processors read.
+        *bytes = _glfwCreateHtmlFormatWin32((const unsigned char*) data, size, bytesSize);
+        return *bytes ? RegisterClipboardFormatW(L"HTML Format") : 0;
+    }
 
     // Anything else travels verbatim under its own name, for an application-specific format a
     // cooperating application already knows how to read.

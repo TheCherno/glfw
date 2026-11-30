@@ -1067,6 +1067,52 @@ static Atom writeTargetToProperty(const XSelectionRequestEvent* request)
     return None;
 }
 
+// [Hazel] Returns the types the drag-and-drop session offers, its own type first, then each format
+// glfwSetDragDropPayload gave it, with UTF8_STRING too for UTF-8 text, as X11 programs ask for
+// text under that name. Returns NULL when out of memory.
+//
+static Atom* createDragDropTypes(int* count)
+{
+    const _GLFWdragpayloads* payloads = &_glfw.x11.dragDropSession.payloads;
+
+    Atom* types = _glfw_calloc(2 + payloads->count, sizeof(Atom));
+    if (!types)
+    {
+        _glfwInputError(GLFW_OUT_OF_MEMORY, NULL);
+        return NULL;
+    }
+
+    *count = 0;
+    types[(*count)++] = _glfw.x11.dragDropSession.typeAtom;
+
+    for (int i = 0;  i < payloads->count;  i++)
+        types[(*count)++] = XInternAtom(_glfw.x11.display, payloads->items[i].mime, False);
+
+    if (_glfwFindDragPayload(payloads, _GLFW_CLIPBOARD_TEXT_MIME))
+        types[(*count)++] = _glfw.x11.UTF8_STRING;
+
+    return types;
+}
+
+// [Hazel] Returns the format of the drag-and-drop session a target converting XdndSelection to
+// `target` asks for, or NULL for one it doesn't offer.
+//
+static const _GLFWclipboarditem* findDragDropPayload(Atom target)
+{
+    const _GLFWdragpayloads* payloads = &_glfw.x11.dragDropSession.payloads;
+
+    if (target == _glfw.x11.UTF8_STRING)
+        return _glfwFindDragPayload(payloads, _GLFW_CLIPBOARD_TEXT_MIME);
+
+    char* name = XGetAtomName(_glfw.x11.display, target);
+    if (!name)
+        return NULL;
+
+    const _GLFWclipboarditem* item = _glfwFindDragPayload(payloads, name);
+    XFree(name);
+    return item;
+}
+
 static void handleSelectionRequest(XEvent* event)
 {
     const XSelectionRequestEvent* request = &event->xselectionrequest;
@@ -1075,21 +1121,46 @@ static void handleSelectionRequest(XEvent* event)
 
     if (request->selection == _glfw.x11.XdndSelection)
     {
-        // A drag-and-drop target is converting the session's payload; there is
-        // none (see _glfwStartDragDropX11), so serve zero-length data of the
-        // requested type rather than routing into the clipboard strings.
+        // A drag-and-drop target is converting the session's payload. [Hazel] A foreign one reads
+        // a format glfwSetDragDropPayload offered; anything else, the session's own type
+        // included, carries none (see _glfwStartDragDropX11), so it's served zero-length data of
+        // the requested type rather than routing into the clipboard strings.
         reply.xselection.property = request->property;
 
-        if (request->property != None)
+        if (request->property != None && request->target == _glfw.x11.TARGETS)
         {
+            // The session's types, with TARGETS in place of its own type, which carries nothing
+            // to convert.
+            int count = 0;
+            Atom* types = createDragDropTypes(&count);
+            if (types)
+            {
+                types[0] = _glfw.x11.TARGETS;
+                XChangeProperty(_glfw.x11.display,
+                                request->requestor,
+                                request->property,
+                                XA_ATOM,
+                                32,
+                                PropModeReplace,
+                                (unsigned char*) types,
+                                count);
+                _glfw_free(types);
+            }
+            else
+                reply.xselection.property = None;
+        }
+        else if (request->property != None)
+        {
+            const _GLFWclipboarditem* item = findDragDropPayload(request->target);
+
             XChangeProperty(_glfw.x11.display,
                             request->requestor,
                             request->property,
                             request->target,
                             8,
                             PropModeReplace,
-                            NULL,
-                            0);
+                            item ? item->data : NULL,
+                            item ? (int) item->size : 0);
         }
     }
     else
@@ -1141,15 +1212,25 @@ static void endDragDropSession(void)
                            CurrentTime);
     }
 
+    // [Hazel] Set by XdndEnter when the session offered more types than the message holds.
+    XDeleteProperty(_glfw.x11.display, window->x11.handle, _glfw.x11.XdndTypeList);
+
     XFlush(_glfw.x11.display);
 
+    // [Hazel] A foreign target sends XdndFinished once it has read the drop, so the formats are
+    // no longer needed by the time it ends the session.
+    const GLFWbool consumedExternally = !consumed && _glfw.x11.dragDropSession.foreignAccepted;
+
     _glfw_free(_glfw.x11.dragDropSession.type);
+    _glfwFreeDragPayloads(&_glfw.x11.dragDropSession.payloads);
     memset(&_glfw.x11.dragDropSession, 0, sizeof(_glfw.x11.dragDropSession));
 
     // The session swallowed the real release; synthesize one so the caller's
     // drag resolves after it has learned the outcome, matching the Wayland
     // backend's ordering.
-    _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED : GLFW_DRAGDROP_CANCELLED);
+    _glfwInputDragEnd(window, consumed ? GLFW_DRAGDROP_CONSUMED
+                              : consumedExternally ? GLFW_DRAGDROP_CONSUMED_EXTERNALLY
+                              : GLFW_DRAGDROP_CANCELLED);
     _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
 }
 
@@ -1278,9 +1359,37 @@ static void updateDragDropSession(int rootX, int rootY, Time time)
             _glfw.x11.dragDropSession.targetVersion =
                 version < _GLFW_XDND_VERSION ? version : _GLFW_XDND_VERSION;
 
+            // [Hazel] The message holds three types; more go in XdndTypeList on the source
+            // window, which bit 0 points the target at.
+            int count = 0;
+            Atom* types = createDragDropTypes(&count);
+            long more = 0;
+            Atom listed[3] = { _glfw.x11.dragDropSession.typeAtom, None, None };
+            if (types)
+            {
+                for (int i = 0;  i < count && i < 3;  i++)
+                    listed[i] = types[i];
+
+                if (count > 3)
+                {
+                    XChangeProperty(_glfw.x11.display,
+                                    _glfw.x11.dragDropSession.window->x11.handle,
+                                    _glfw.x11.XdndTypeList,
+                                    XA_ATOM,
+                                    32,
+                                    PropModeReplace,
+                                    (unsigned char*) types,
+                                    count);
+                    more = 1;
+                }
+
+                _glfw_free(types);
+            }
+
+            _glfw.x11.dragDropSession.enterSent = GLFW_TRUE;
             sendDragDropMessage(target, _glfw.x11.XdndEnter,
-                                (long) _glfw.x11.dragDropSession.targetVersion << 24,
-                                (long) _glfw.x11.dragDropSession.typeAtom, 0, 0);
+                                (long) _glfw.x11.dragDropSession.targetVersion << 24 | more,
+                                (long) listed[0], (long) listed[1], (long) listed[2]);
         }
     }
 
@@ -2130,14 +2239,21 @@ static void processEvent(XEvent *event)
                     formats = (Atom*) event->xclient.data.l + 2;
                 }
 
+                // [Hazel] This application's own session type wins wherever it's listed, as a
+                // session that also offers a file list to foreign targets is still that session
+                // here, not a file drop.
                 for (unsigned int i = 0;  i < count;  i++)
                 {
-                    if (formats[i] == _glfw.x11.text_uri_list ||
-                        (_glfw.x11.dragDropSession.window &&
-                         formats[i] == _glfw.x11.dragDropSession.typeAtom))
+                    if (_glfw.x11.dragDropSession.window &&
+                        formats[i] == _glfw.x11.dragDropSession.typeAtom)
                     {
                         _glfw.x11.xdnd.format = formats[i];
                         break;
+                    }
+                    else if (formats[i] == _glfw.x11.text_uri_list &&
+                             _glfw.x11.xdnd.format == None)
+                    {
+                        _glfw.x11.xdnd.format = formats[i];
                     }
                 }
 
@@ -2334,6 +2450,12 @@ static void processEvent(XEvent *event)
                 if (window == _glfw.x11.dragDropSession.window &&
                     _glfw.x11.dragDropSession.dropSent)
                 {
+                    // [Hazel] Version 5 says whether the target took the drop; earlier ones only
+                    // finish a drop they accepted.
+                    _glfw.x11.dragDropSession.foreignAccepted =
+                        _glfw.x11.dragDropSession.payloads.count > 0 &&
+                        (_glfw.x11.dragDropSession.targetVersion < 5 ||
+                         (event->xclient.data.l[1] & 1));
                     endDragDropSession();
                 }
             }
@@ -3275,6 +3397,16 @@ GLFWbool _glfwStartDragDropX11(_GLFWwindow* window, const char* type)
         XInternAtom(_glfw.x11.display, type, False);
 
     return GLFW_TRUE;
+}
+
+GLFWbool _glfwSetDragDropPayloadX11(_GLFWwindow* window, const char* mime,
+                                    const void* data, size_t size)
+{
+    // [Hazel] Only before the first XdndEnter, which lists the session's types for its target.
+    if (_glfw.x11.dragDropSession.window != window || _glfw.x11.dragDropSession.enterSent)
+        return GLFW_FALSE;
+
+    return _glfwAddDragPayload(&_glfw.x11.dragDropSession.payloads, mime, data, size);
 }
 
 GLFWbool _glfwSetDragDropIconX11(_GLFWwindow* window, const GLFWimage* image,
