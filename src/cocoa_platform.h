@@ -252,6 +252,7 @@ GLFWbool _glfwSetDragDropIconCocoa(_GLFWwindow* window, const GLFWimage* image, 
 GLFWbool _glfwSetDragDropPayloadCocoa(_GLFWwindow* window, const char* mime,
                                       const void* data, size_t size);
 void _glfwSetWindowMonitorCocoa(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
+void _glfwUpdateTextInputCocoa(_GLFWwindow* window);
 GLFWbool _glfwWindowFocusedCocoa(_GLFWwindow* window);
 GLFWbool _glfwWindowIconifiedCocoa(_GLFWwindow* window);
 GLFWbool _glfwWindowVisibleCocoa(_GLFWwindow* window);

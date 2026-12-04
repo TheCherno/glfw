@@ -2733,22 +2733,195 @@ void _glfwPushSelectionToManagerX11(void)
     }
 }
 
+// [Hazel] Passes the window's on-the-spot composition to its preedit callback.
+static void reportPreedit(_GLFWwindow* window)
+{
+    // Each character is at most four bytes of UTF-8.
+    char* text = _glfw_calloc((size_t) window->x11.preeditLength * 4 + 1, 1);
+    size_t length = 0;
+    int caret = 0;
+    for (int i = 0;  i < window->x11.preeditLength;  i++)
+    {
+        if (i == window->x11.preeditCaret)
+            caret = (int) length;
+        length += _glfwEncodeUTF8(text + length, window->x11.preedit[i]);
+    }
+
+    if (window->x11.preeditCaret >= window->x11.preeditLength)
+        caret = (int) length;
+
+    text[length] = '\0';
+    _glfwInputPreedit(window, text, caret);
+    _glfw_free(text);
+}
+
+static void clearPreedit(_GLFWwindow* window)
+{
+    const GLFWbool shown = window->x11.preeditLength > 0;
+    window->x11.preeditLength = 0;
+    window->x11.preeditCaret = 0;
+    if (shown)
+        _glfwInputPreedit(window, "", 0);
+}
+
+static int preeditStartCallback(XIC ic, XPointer clientData, XPointer callData)
+{
+    // No limit on the composition's length.
+    return -1;
+}
+
+static void preeditDoneCallback(XIC ic, XPointer clientData, XPointer callData)
+{
+    clearPreedit((_GLFWwindow*) clientData);
+}
+
+static void preeditDrawCallback(XIC ic, XPointer clientData, XIMPreeditDrawCallbackStruct* draw)
+{
+    _GLFWwindow* window = (_GLFWwindow*) clientData;
+
+    // The characters the change brings, decoded from the locale's encoding, taken as UTF-8.
+    int count = 0;
+    uint32_t* added = NULL;
+    if (draw->text && draw->text->length > 0)
+    {
+        added = _glfw_calloc(draw->text->length, sizeof(uint32_t));
+        if (draw->text->encoding_is_wchar)
+        {
+            for (int i = 0;  i < draw->text->length;  i++)
+                added[count++] = (uint32_t) draw->text->string.wide_char[i];
+        }
+        else if (draw->text->string.multi_byte)
+        {
+            const char* cursor = draw->text->string.multi_byte;
+            while (count < draw->text->length && *cursor)
+            {
+                const unsigned char lead = (unsigned char) *cursor;
+                const int extra = lead >= 0xf0 ? 3 : lead >= 0xe0 ? 2 : lead >= 0xc0 ? 1 : 0;
+                uint32_t codepoint = extra == 3 ? lead & 0x07 : extra == 2 ? lead & 0x0f
+                    : extra == 1 ? lead & 0x1f : lead;
+                cursor++;
+                for (int i = 0;  i < extra && *cursor;  i++, cursor++)
+                    codepoint = (codepoint << 6) | ((unsigned char) *cursor & 0x3f);
+                added[count++] = codepoint;
+            }
+        }
+    }
+
+    // Replaces chg_length characters at chg_first with those.
+    const int first = _glfw_min(_glfw_max(draw->chg_first, 0), window->x11.preeditLength);
+    const int removed = _glfw_min(_glfw_max(draw->chg_length, 0), window->x11.preeditLength - first);
+    const int length = window->x11.preeditLength - removed + count;
+    if (length > window->x11.preeditCapacity)
+    {
+        window->x11.preeditCapacity = _glfw_max(length, window->x11.preeditCapacity * 2);
+        window->x11.preedit = _glfw_realloc(window->x11.preedit,
+                                            (size_t) window->x11.preeditCapacity * sizeof(uint32_t));
+    }
+
+    memmove(window->x11.preedit + first + count,
+            window->x11.preedit + first + removed,
+            (size_t) (window->x11.preeditLength - first - removed) * sizeof(uint32_t));
+    if (count)
+        memcpy(window->x11.preedit + first, added, (size_t) count * sizeof(uint32_t));
+
+    window->x11.preeditLength = length;
+    window->x11.preeditCaret = _glfw_min(_glfw_max(draw->caret, 0), length);
+    _glfw_free(added);
+
+    reportPreedit(window);
+}
+
+static void preeditCaretCallback(XIC ic, XPointer clientData, XIMPreeditCaretCallbackStruct* caret)
+{
+    _GLFWwindow* window = (_GLFWwindow*) clientData;
+    int position = window->x11.preeditCaret;
+    switch (caret->direction)
+    {
+        case XIMForwardChar:
+            position++;
+            break;
+        case XIMBackwardChar:
+            position--;
+            break;
+        case XIMLineStart:
+            position = 0;
+            break;
+        case XIMLineEnd:
+            position = window->x11.preeditLength;
+            break;
+        case XIMAbsolutePosition:
+            position = caret->position;
+            break;
+        default:
+            break;
+    }
+
+    window->x11.preeditCaret = _glfw_min(_glfw_max(position, 0), window->x11.preeditLength);
+    caret->position = window->x11.preeditCaret;
+    reportPreedit(window);
+}
+
+// Whether the window's composition is drawn by the app, through its preedit callback.
+static XIMStyle wantedInputStyle(const _GLFWwindow* window)
+{
+    if (_glfw.x11.imPreeditCallbacks && window->callbacks.preedit)
+        return XIMPreeditCallbacks | XIMStatusNothing;
+
+    return XIMPreeditNothing | XIMStatusNothing;
+}
+
 void _glfwCreateInputContextX11(_GLFWwindow* window)
 {
     XIMCallback callback;
     callback.callback = (XIMProc) inputContextDestroyCallback;
     callback.client_data = (XPointer) window;
 
-    window->x11.ic = XCreateIC(_glfw.x11.im,
-                               XNInputStyle,
-                               XIMPreeditNothing | XIMStatusNothing,
-                               XNClientWindow,
-                               window->x11.handle,
-                               XNFocusWindow,
-                               window->x11.handle,
-                               XNDestroyCallback,
-                               &callback,
-                               NULL);
+    const XIMStyle style = wantedInputStyle(window);
+    if (style & XIMPreeditCallbacks)
+    {
+        XIMCallback start = { (XPointer) window, (XIMProc) preeditStartCallback };
+        XIMCallback done = { (XPointer) window, (XIMProc) preeditDoneCallback };
+        XIMCallback draw = { (XPointer) window, (XIMProc) preeditDrawCallback };
+        XIMCallback caret = { (XPointer) window, (XIMProc) preeditCaretCallback };
+        XPoint spot = { (short) window->textInputRect[0],
+                        (short) (window->textInputRect[1] + window->textInputRect[3]) };
+        XVaNestedList preeditAttributes = XVaCreateNestedList(0,
+                                                              XNSpotLocation, &spot,
+                                                              XNPreeditStartCallback, &start,
+                                                              XNPreeditDoneCallback, &done,
+                                                              XNPreeditDrawCallback, &draw,
+                                                              XNPreeditCaretCallback, &caret,
+                                                              NULL);
+
+        window->x11.ic = XCreateIC(_glfw.x11.im,
+                                   XNInputStyle,
+                                   style,
+                                   XNClientWindow,
+                                   window->x11.handle,
+                                   XNFocusWindow,
+                                   window->x11.handle,
+                                   XNPreeditAttributes,
+                                   preeditAttributes,
+                                   XNDestroyCallback,
+                                   &callback,
+                                   NULL);
+        XFree(preeditAttributes);
+    }
+    else
+    {
+        window->x11.ic = XCreateIC(_glfw.x11.im,
+                                   XNInputStyle,
+                                   style,
+                                   XNClientWindow,
+                                   window->x11.handle,
+                                   XNFocusWindow,
+                                   window->x11.handle,
+                                   XNDestroyCallback,
+                                   &callback,
+                                   NULL);
+    }
+
+    window->x11.icStyle = window->x11.ic ? style : 0;
 
     if (window->x11.ic)
     {
@@ -2763,6 +2936,44 @@ void _glfwCreateInputContextX11(_GLFWwindow* window)
                          attribs.your_event_mask | filter);
         }
     }
+}
+
+
+// [Hazel] Follows the window's text input state: the input context's style with whether a
+// preedit callback is set, the composition dropped as text input turns off, and the spot the
+// input method composes at.
+void _glfwUpdateTextInputX11(_GLFWwindow* window)
+{
+    if (!_glfw.x11.im)
+        return;
+
+    if (window->x11.ic && window->x11.icStyle != wantedInputStyle(window))
+    {
+        clearPreedit(window);
+        XDestroyIC(window->x11.ic);
+        window->x11.ic = NULL;
+        _glfwCreateInputContextX11(window);
+        if (window->x11.ic && _glfwWindowFocusedX11(window))
+            XSetICFocus(window->x11.ic);
+    }
+
+    if (!window->x11.ic)
+        return;
+
+    if (!window->textInputEnabled)
+    {
+        char* dropped = Xutf8ResetIC(window->x11.ic);
+        if (dropped)
+            XFree(dropped);
+        clearPreedit(window);
+        return;
+    }
+
+    XPoint spot = { (short) window->textInputRect[0],
+                    (short) (window->textInputRect[1] + window->textInputRect[3]) };
+    XVaNestedList preeditAttributes = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
+    XSetICValues(window->x11.ic, XNPreeditAttributes, preeditAttributes, NULL);
+    XFree(preeditAttributes);
 }
 
 
@@ -2878,6 +3089,11 @@ void _glfwDestroyWindowX11(_GLFWwindow* window)
         XDestroyIC(window->x11.ic);
         window->x11.ic = NULL;
     }
+
+    _glfw_free(window->x11.preedit);
+    window->x11.preedit = NULL;
+    window->x11.preeditLength = 0;
+    window->x11.preeditCapacity = 0;
 
     if (window->context.destroy)
         window->context.destroy(window);

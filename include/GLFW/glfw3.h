@@ -1989,6 +1989,17 @@ typedef void (* GLFWkeyfun)(GLFWwindow* window, int key, int scancode, int actio
  */
 typedef void (* GLFWcharfun)(GLFWwindow* window, unsigned int codepoint);
 
+/*! @brief [Hazel] The function pointer type for text composition (preedit) callbacks.
+ *
+ *  Called as an input method composes text in the window: `text` is what's composed so far,
+ *  UTF-8, and `caret` the byte offset of the caret in it. An empty `text` means the composition
+ *  ended, committed or cancelled. Committed text arrives through the character callback, as
+ *  typed text does.
+ *
+ *  @ingroup input
+ */
+typedef void (* GLFWpreeditfun)(GLFWwindow* window, const char* text, int caret);
+
 /*! @brief The function pointer type for Unicode character with modifiers
  *  callbacks.
  *
@@ -5645,6 +5656,36 @@ GLFWAPI GLFWkeyfun glfwSetKeyCallback(GLFWwindow* window, GLFWkeyfun callback);
  *  @ingroup input
  */
 GLFWAPI GLFWcharfun glfwSetCharCallback(GLFWwindow* window, GLFWcharfun callback);
+
+/*! @brief [Hazel] Sets the text composition (preedit) callback.
+ *
+ *  With one set, the input method's composition is the app's to draw where text is typed, and
+ *  the platform no longer draws its own composition window: on Windows (IMM), macOS
+ *  (NSTextInputClient), Wayland (text-input-unstable-v3) and X11 (XIM, where the input method
+ *  supports on-the-spot composition). Its candidate list still shows beside the rect given to
+ *  glfwSetTextInputRect.
+ *
+ *  @ingroup input
+ */
+GLFWAPI GLFWpreeditfun glfwSetPreeditCallback(GLFWwindow* window, GLFWpreeditfun callback);
+
+/*! @brief [Hazel] Says whether text is being typed in the window.
+ *
+ *  While off, the input method is turned off for the window where the platform allows it, and
+ *  a composition in progress is dropped. On by default, as GLFW always was.
+ *
+ *  @ingroup input
+ */
+GLFWAPI void glfwSetTextInputEnabled(GLFWwindow* window, int enabled);
+
+/*! @brief [Hazel] Says where text is being typed in the window.
+ *
+ *  The caret's rect, in the content area's screen coordinates (as the cursor position is), for
+ *  the input method to put its candidate list beside.
+ *
+ *  @ingroup input
+ */
+GLFWAPI void glfwSetTextInputRect(GLFWwindow* window, int x, int y, int width, int height);
 
 /*! @brief Sets the Unicode character with modifiers callback.
  *

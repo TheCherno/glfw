@@ -514,6 +514,17 @@ typedef struct _GLFWlibraryWayland
     struct wp_cursor_shape_device_v1*       cursorShapeDevice;
     struct org_kde_kwin_shadow_manager*     shadowManager;
 
+    // [Hazel] The seat's text input (text-input-unstable-v3), the window it's in, whether it's
+    // enabled there, and what the input method sent since its last done event.
+    struct zwp_text_input_manager_v3*       textInputManager;
+    struct zwp_text_input_v3*               textInput;
+    _GLFWwindow*                textInputWindow;
+    GLFWbool                    textInputActive;
+    char*                       pendingPreedit;
+    int                         pendingPreeditCaret;
+    char*                       pendingCommit;
+    GLFWbool                    preeditShown;
+
     _GLFWofferWayland*          offers;
     unsigned int                offerCount;
 
@@ -868,6 +879,9 @@ void _glfwAddOutputWayland(uint32_t name, uint32_t version);
 void _glfwUpdateBufferScaleFromOutputsWayland(_GLFWwindow* window);
 
 void _glfwAddSeatListenerWayland(struct wl_seat* seat);
+void _glfwCreateTextInputWayland(void);
+void _glfwDestroyTextInputWayland(void);
+void _glfwUpdateTextInputWayland(_GLFWwindow* window);
 void _glfwAddDataDeviceListenerWayland(struct wl_data_device* device);
 
 GLFWbool _glfwWaitForEGLFrameWayland(_GLFWwindow* window);

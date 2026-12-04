@@ -630,6 +630,7 @@ GLFWbool _glfwConnectWin32(int platformID, _GLFWplatform* platform)
         .setDragDropIcon = _glfwSetDragDropIconWin32,
         .setDragDropPayload = _glfwSetDragDropPayloadWin32,
         .setWindowMonitor = _glfwSetWindowMonitorWin32,
+        .updateTextInput = _glfwUpdateTextInputWin32,
         .windowFocused = _glfwWindowFocusedWin32,
         .windowIconified = _glfwWindowIconifiedWin32,
         .windowVisible = _glfwWindowVisibleWin32,

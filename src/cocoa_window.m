@@ -455,6 +455,9 @@ static void endDragDropSessionCocoa(NSDragOperation operation)
 
 - (instancetype)initWithGlfwWindow:(_GLFWwindow *)initWindow;
 
+// [Hazel] Follows the window's text input state (glfwSetTextInputEnabled, glfwSetTextInputRect).
+- (void)updateTextInput;
+
 @end
 
 @implementation GLFWContentView
@@ -899,11 +902,36 @@ static void endDragDropSessionCocoa(NSDragOperation operation)
         markedText = [[NSMutableAttributedString alloc] initWithAttributedString:string];
     else
         markedText = [[NSMutableAttributedString alloc] initWithString:string];
+
+    // [Hazel] The composition, for the app to draw, with the caret the input method puts in it,
+    // which it gives in UTF-16 units, as a byte offset in the UTF-8.
+    NSString* composed = [markedText string];
+    const NSUInteger caret = MIN(selectedRange.location, [composed length]);
+    NSString* beforeCaret = [composed substringToIndex:caret];
+    const char* text = [composed UTF8String];
+    _glfwInputPreedit(window, text ? text : "",
+                      (int) [beforeCaret lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
 }
 
 - (void)unmarkText
 {
+    const BOOL composing = [markedText length] > 0;
     [[markedText mutableString] setString:@""];
+
+    // [Hazel] The composition ended without being committed here.
+    if (composing)
+        _glfwInputPreedit(window, "", 0);
+}
+
+- (void)updateTextInput
+{
+    if (!window->textInputEnabled && [markedText length] > 0)
+    {
+        [[self inputContext] discardMarkedText];
+        [self unmarkText];
+    }
+
+    [[self inputContext] invalidateCharacterCoordinates];
 }
 
 - (NSArray*)validAttributesForMarkedText
@@ -925,8 +953,16 @@ static void endDragDropSessionCocoa(NSDragOperation operation)
 - (NSRect)firstRectForCharacterRange:(NSRange)range
                          actualRange:(NSRangePointer)actualRange
 {
-    const NSRect frame = [window->ns.view frame];
-    return NSMakeRect(frame.origin.x, frame.origin.y, 0.0, 0.0);
+    // [Hazel] The caret glfwSetTextInputRect gave, measured from the content area's top, on the
+    // screen, for the input method's candidate list to go beside.
+    const int* rect = window->textInputRect;
+    const NSRect contentRect = [window->ns.view frame];
+    const NSRect local = NSMakeRect(rect[0],
+                                    contentRect.size.height - rect[1] - rect[3],
+                                    rect[2],
+                                    rect[3]);
+    const NSRect inWindow = [window->ns.view convertRect:local toView:nil];
+    return [window->ns.object convertRectToScreen:inWindow];
 }
 
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange
@@ -940,6 +976,13 @@ static void endDragDropSessionCocoa(NSDragOperation operation)
         characters = [string string];
     else
         characters = (NSString*) string;
+
+    // [Hazel] What was being composed is committed as these characters.
+    if ([markedText length] > 0)
+    {
+        [[markedText mutableString] setString:@""];
+        _glfwInputPreedit(window, "", 0);
+    }
 
     NSRange range = NSMakeRange(0, [characters length]);
     while (range.length)
@@ -1824,6 +1867,13 @@ void _glfwSetWindowMonitorCocoa(_GLFWwindow* window,
         [window->ns.object setTitle:[window->ns.object miniwindowTitle]];
     }
 
+    } // autoreleasepool
+}
+
+void _glfwUpdateTextInputCocoa(_GLFWwindow* window)
+{
+    @autoreleasepool {
+    [(GLFWContentView*) window->ns.view updateTextInput];
     } // autoreleasepool
 }
 

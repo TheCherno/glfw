@@ -109,6 +109,7 @@ if (GLFW_BUILD_WAYLAND)
     generate_wayland_protocol("cursor-shape-v1.xml")
     generate_wayland_protocol("tablet-v2.xml")
     generate_wayland_protocol("kde-shadow.xml")
+    generate_wayland_protocol("text-input-unstable-v3.xml")
 endif()
 
 if (WIN32 AND GLFW_BUILD_SHARED_LIBRARY)
@@ -144,6 +145,9 @@ target_link_libraries(glfw PRIVATE Threads::Threads)
 
 if (GLFW_BUILD_WIN32)
     list(APPEND glfw_PKG_LIBS "-lgdi32")
+    # [Hazel] The input method's composition (glfwSetPreeditCallback).
+    target_link_libraries(glfw PRIVATE imm32)
+    list(APPEND glfw_PKG_LIBS "-limm32")
 endif()
 
 if (GLFW_BUILD_COCOA)

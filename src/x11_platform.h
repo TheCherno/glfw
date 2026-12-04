@@ -175,6 +175,9 @@ typedef int (* PFN_XSetClassHint)(Display*,Window,XClassHint*);
 typedef XErrorHandler (* PFN_XSetErrorHandler)(XErrorHandler);
 typedef void (* PFN_XSetICFocus)(XIC);
 typedef char* (* PFN_XSetIMValues)(XIM,...);
+typedef char* (* PFN_XSetICValues)(XIC,...);
+typedef XVaNestedList (* PFN_XVaCreateNestedList)(int,...);
+typedef char* (* PFN_Xutf8ResetIC)(XIC);
 typedef int (* PFN_XSetInputFocus)(Display*,Window,int,Time);
 typedef char* (* PFN_XSetLocaleModifiers)(const char*);
 typedef int (* PFN_XSetScreenSaver)(Display*,int,int,int,int);
@@ -284,6 +287,9 @@ typedef void (* PFN_Xutf8SetWMProperties)(Display*,Window,const char*,const char
 #define XSetErrorHandler _glfw.x11.xlib.SetErrorHandler
 #define XSetICFocus _glfw.x11.xlib.SetICFocus
 #define XSetIMValues _glfw.x11.xlib.SetIMValues
+#define XSetICValues _glfw.x11.xlib.SetICValues
+#define XVaCreateNestedList _glfw.x11.xlib.VaCreateNestedList
+#define Xutf8ResetIC _glfw.x11.xlib.utf8ResetIC
 #define XSetInputFocus _glfw.x11.xlib.SetInputFocus
 #define XSetLocaleModifiers _glfw.x11.xlib.SetLocaleModifiers
 #define XSetScreenSaver _glfw.x11.xlib.SetScreenSaver
@@ -544,6 +550,13 @@ typedef struct _GLFWwindowX11
     Window          handle;
     Window          parent;
     XIC             ic;
+    // [Hazel] The style `ic` was made with, and the on-the-spot composition the input method
+    // draws through it: its characters, and the caret's index among them.
+    XIMStyle        icStyle;
+    uint32_t*       preedit;
+    int             preeditLength;
+    int             preeditCapacity;
+    int             preeditCaret;
 
     GLFWbool        overrideRedirect;
     GLFWbool        iconified;
@@ -584,6 +597,8 @@ typedef struct _GLFWlibraryX11
     XContext        context;
     // XIM input method
     XIM             im;
+    // [Hazel] Whether the input method can compose on the spot, through callbacks
+    GLFWbool        imPreeditCallbacks;
     // The previous X error handler, to be restored later
     XErrorHandler   errorHandler;
     // Most recent error code received by X error handler
@@ -742,6 +757,9 @@ typedef struct _GLFWlibraryX11
         PFN_XSetErrorHandler SetErrorHandler;
         PFN_XSetICFocus SetICFocus;
         PFN_XSetIMValues SetIMValues;
+        PFN_XSetICValues SetICValues;
+        PFN_XVaCreateNestedList VaCreateNestedList;
+        PFN_Xutf8ResetIC utf8ResetIC;
         PFN_XSetInputFocus SetInputFocus;
         PFN_XSetLocaleModifiers SetLocaleModifiers;
         PFN_XSetScreenSaver SetScreenSaver;
@@ -1066,6 +1084,7 @@ void _glfwInputErrorX11(int error, const char* message);
 
 void _glfwPushSelectionToManagerX11(void);
 void _glfwCreateInputContextX11(_GLFWwindow* window);
+void _glfwUpdateTextInputX11(_GLFWwindow* window);
 
 GLFWbool _glfwInitGLX(void);
 void _glfwTerminateGLX(void);

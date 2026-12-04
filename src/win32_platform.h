@@ -66,6 +66,7 @@
 
 #include <wctype.h>
 #include <windows.h>
+#include <imm.h>
 #include <dwmapi.h>
 #include <dinput.h>
 #include <xinput.h>
@@ -379,6 +380,9 @@ typedef struct _GLFWwindowWin32
     int                 lastCursorPosX, lastCursorPosY;
     // The last received high surrogate when decoding pairs of UTF-16 messages
     WCHAR               highSurrogate;
+    // [Hazel] The input context taken off the window while text input is off, to give back.
+    GLFWbool            imeDisabled;
+    HIMC                disabledImeContext;
     // Last WM_NCHITTEST result, or 0 if never hit-tested.
     int                 lastHitTest;
     // OLE drop destination registered for this window (see win32_dnd.c). Lets a native
@@ -508,6 +512,7 @@ void _glfwTerminateWin32(void);
 
 WCHAR* _glfwCreateWideStringFromUTF8Win32(const char* source);
 char* _glfwCreateUTF8FromWideStringWin32(const WCHAR* source);
+void _glfwUpdateTextInputWin32(_GLFWwindow* window);
 BOOL _glfwIsWindowsVersionOrGreaterWin32(WORD major, WORD minor, WORD sp);
 BOOL _glfwIsWindows10BuildOrGreaterWin32(WORD build);
 void _glfwInputErrorWin32(int error, const char* description);

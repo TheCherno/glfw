@@ -237,6 +237,7 @@ GLFWAPI GLFWwindow* glfwCreateWindow(int width, int height,
     window->decorated        = wndconfig.decorated;
     window->titlebar         = wndconfig.titlebar;
     window->autoIconify      = wndconfig.autoIconify;
+    window->textInputEnabled = GLFW_TRUE;
     window->floating         = wndconfig.floating;
     window->focusOnShow      = wndconfig.focusOnShow;
     window->mousePassthrough = wndconfig.mousePassthrough;

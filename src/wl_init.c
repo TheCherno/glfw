@@ -53,6 +53,7 @@
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "xdg-toplevel-drag-v1-client-protocol.h"
 #include "kde-shadow-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 
 // NOTE: Versions of wayland-scanner prior to 1.17.91 named every global array of
 //       wl_interface pointers 'types', making it impossible to combine several unmodified
@@ -109,6 +110,7 @@
 
 #define types _glfw_kde_shadow_types
 #include "kde-shadow-client-protocol-code.h"
+#include "text-input-unstable-v3-client-protocol-code.h"
 #undef types
 
 static void wmBaseHandlePing(void* userData,
@@ -157,6 +159,7 @@ static void registryHandleGlobal(void* userData,
                 wl_registry_bind(registry, name, &wl_seat_interface,
                                  _glfw_min(8, version));
             _glfwAddSeatListenerWayland(_glfw.wl.seat);
+            _glfwCreateTextInputWayland();
         }
     }
     else if (strcmp(interface, "wl_data_device_manager") == 0)
@@ -238,6 +241,14 @@ static void registryHandleGlobal(void* userData,
             wl_registry_bind(registry, name,
                              &wp_cursor_shape_manager_v1_interface,
                              1);
+    }
+    else if (strcmp(interface, "zwp_text_input_manager_v3") == 0)
+    {
+        _glfw.wl.textInputManager =
+            wl_registry_bind(registry, name,
+                             &zwp_text_input_manager_v3_interface,
+                             1);
+        _glfwCreateTextInputWayland();
     }
     else if (strcmp(interface, "org_kde_kwin_shadow_manager") == 0)
     {
@@ -536,6 +547,7 @@ GLFWbool _glfwConnectWayland(int platformID, _GLFWplatform* platform)
         .setDragDropIcon = _glfwSetDragDropIconWayland,
         .setDragDropPayload = _glfwSetDragDropPayloadWayland,
         .setWindowMonitor = _glfwSetWindowMonitorWayland,
+        .updateTextInput = _glfwUpdateTextInputWayland,
         .windowFocused = _glfwWindowFocusedWayland,
         .windowIconified = _glfwWindowIconifiedWayland,
         .windowVisible = _glfwWindowVisibleWayland,
@@ -1020,6 +1032,9 @@ void _glfwTerminateWayland(void)
         wl_shm_destroy(_glfw.wl.shm);
     if (_glfw.wl.viewporter)
         wp_viewporter_destroy(_glfw.wl.viewporter);
+    _glfwDestroyTextInputWayland();
+    if (_glfw.wl.textInputManager)
+        zwp_text_input_manager_v3_destroy(_glfw.wl.textInputManager);
     if (_glfw.wl.shadowManager)
     {
         if (wl_proxy_get_version((struct wl_proxy*) _glfw.wl.shadowManager) >= ORG_KDE_KWIN_SHADOW_MANAGER_DESTROY_SINCE_VERSION)

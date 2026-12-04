@@ -442,16 +442,18 @@ static GLFWbool hasUsableInputMethodStyle(void)
     GLFWbool found = GLFW_FALSE;
     XIMStyles* styles = NULL;
 
+    _glfw.x11.imPreeditCallbacks = GLFW_FALSE;
     if (XGetIMValues(_glfw.x11.im, XNQueryInputStyle, &styles, NULL) != NULL)
         return GLFW_FALSE;
 
     for (unsigned int i = 0;  i < styles->count_styles;  i++)
     {
         if (styles->supported_styles[i] == (XIMPreeditNothing | XIMStatusNothing))
-        {
             found = GLFW_TRUE;
-            break;
-        }
+
+        // [Hazel] On-the-spot composition, drawn by the app (glfwSetPreeditCallback).
+        if (styles->supported_styles[i] == (XIMPreeditCallbacks | XIMStatusNothing))
+            _glfw.x11.imPreeditCallbacks = GLFW_TRUE;
     }
 
     XFree(styles);
@@ -1234,6 +1236,7 @@ GLFWbool _glfwConnectX11(int platformID, _GLFWplatform* platform)
         .setDragDropIcon = _glfwSetDragDropIconX11,
         .setDragDropPayload = _glfwSetDragDropPayloadX11,
         .setWindowMonitor = _glfwSetWindowMonitorX11,
+        .updateTextInput = _glfwUpdateTextInputX11,
         .windowFocused = _glfwWindowFocusedX11,
         .windowIconified = _glfwWindowIconifiedX11,
         .windowVisible = _glfwWindowVisibleX11,
@@ -1480,6 +1483,12 @@ int _glfwInitX11(void)
         _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "XSetICFocus");
     _glfw.x11.xlib.SetIMValues = (PFN_XSetIMValues)
         _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "XSetIMValues");
+    _glfw.x11.xlib.SetICValues = (PFN_XSetICValues)
+        _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "XSetICValues");
+    _glfw.x11.xlib.VaCreateNestedList = (PFN_XVaCreateNestedList)
+        _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "XVaCreateNestedList");
+    _glfw.x11.xlib.utf8ResetIC = (PFN_Xutf8ResetIC)
+        _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "Xutf8ResetIC");
     _glfw.x11.xlib.SetInputFocus = (PFN_XSetInputFocus)
         _glfwPlatformGetModuleSymbol(_glfw.x11.xlib.handle, "XSetInputFocus");
     _glfw.x11.xlib.SetLocaleModifiers = (PFN_XSetLocaleModifiers)

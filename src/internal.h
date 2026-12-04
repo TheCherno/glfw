@@ -573,6 +573,10 @@ struct _GLFWwindow
     // Explicit popup parent for proper xdg_popup nesting on Wayland.
     struct _GLFWwindow* popupParent;
     GLFWbool            doublebuffer;
+    // [Hazel] Whether text is being typed in the window, and where its caret is
+    // (glfwSetTextInputEnabled, glfwSetTextInputRect), for the platform's input method.
+    GLFWbool            textInputEnabled;
+    int                 textInputRect[4];
     GLFWvidmode         videoMode;
     _GLFWmonitor*       monitor;
     _GLFWcursor*        cursor;
@@ -613,6 +617,7 @@ struct _GLFWwindow
         GLFWkeyfun                key;
         GLFWcharfun               character;
         GLFWcharmodsfun           charmods;
+        GLFWpreeditfun            preedit;
         GLFWdropfun               drop;
         GLFWdragdropfun           dragDrop;
         GLFWdragendfun            dragEnd;
@@ -783,6 +788,9 @@ struct _GLFWplatform
     // Left null on platforms that don't need it -- see glfwSetDragDropPayload's own comment.
     GLFWbool (*setDragDropPayload)(_GLFWwindow*,const char*,const void*,size_t);
     void (*setWindowMonitor)(_GLFWwindow*,_GLFWmonitor*,int,int,int,int,int);
+    // [Hazel] Passes the window's text input state on to the input method. Left null on
+    // platforms with none.
+    void (*updateTextInput)(_GLFWwindow*);
     GLFWbool (*windowFocused)(_GLFWwindow*);
     GLFWbool (*windowIconified)(_GLFWwindow*);
     GLFWbool (*windowVisible)(_GLFWwindow*);
@@ -994,6 +1002,7 @@ void _glfwInputKey(_GLFWwindow* window,
                    int key, int scancode, int action, int mods);
 void _glfwInputChar(_GLFWwindow* window,
                     uint32_t codepoint, int mods, GLFWbool plain);
+void _glfwInputPreedit(_GLFWwindow* window, const char* text, int caret);
 void _glfwInputScroll(_GLFWwindow* window, double xoffset, double yoffset);
 void _glfwInputMouseClick(_GLFWwindow* window, int button, int action, int mods);
 void _glfwInputCursorPos(_GLFWwindow* window, double xpos, double ypos);

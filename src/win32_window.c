@@ -562,6 +562,95 @@ static void maximizeWindowManually(_GLFWwindow* window)
 
 // Window procedure for user-created windows
 //
+// [Hazel] Puts the input method's windows at the caret glfwSetTextInputRect gave: the
+// composition at it, and the candidate list below it, kept off it.
+static void placeImeWindows(_GLFWwindow* window)
+{
+    HIMC context = ImmGetContext(window->win32.handle);
+    if (!context)
+        return;
+
+    const int* rect = window->textInputRect;
+
+    COMPOSITIONFORM composition = {0};
+    composition.dwStyle = CFS_POINT;
+    composition.ptCurrentPos.x = rect[0];
+    composition.ptCurrentPos.y = rect[1];
+    ImmSetCompositionWindow(context, &composition);
+
+    CANDIDATEFORM candidate = {0};
+    candidate.dwIndex = 0;
+    candidate.dwStyle = CFS_EXCLUDE;
+    candidate.ptCurrentPos.x = rect[0];
+    candidate.ptCurrentPos.y = rect[1] + rect[3];
+    candidate.rcArea.left = rect[0];
+    candidate.rcArea.top = rect[1];
+    candidate.rcArea.right = rect[0] + rect[2];
+    candidate.rcArea.bottom = rect[1] + rect[3];
+    ImmSetCandidateWindow(context, &candidate);
+
+    ImmReleaseContext(window->win32.handle, context);
+}
+
+// [Hazel] Reads one of the input context's strings (GCS_COMPSTR, GCS_RESULTSTR), null-terminated
+// UTF-16, or NULL if it has none. Its length in characters goes to `length`.
+static WCHAR* getImeString(HIMC context, DWORD index, int* length)
+{
+    const LONG bytes = ImmGetCompositionStringW(context, index, NULL, 0);
+    *length = 0;
+    if (bytes <= 0)
+        return NULL;
+
+    WCHAR* text = _glfw_calloc((size_t) bytes / sizeof(WCHAR) + 1, sizeof(WCHAR));
+    ImmGetCompositionStringW(context, index, text, (DWORD) bytes);
+    *length = (int) (bytes / sizeof(WCHAR));
+    return text;
+}
+
+// [Hazel] Types the input method's committed text, as WM_CHAR would have.
+static void inputImeResult(_GLFWwindow* window, const WCHAR* text, int length)
+{
+    for (int i = 0;  i < length;  i++)
+    {
+        uint32_t codepoint = text[i];
+        if (codepoint >= 0xd800 && codepoint <= 0xdbff && i + 1 < length &&
+            text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff)
+        {
+            codepoint = ((codepoint - 0xd800) << 10) + (text[i + 1] - 0xdc00) + 0x10000;
+            i++;
+        }
+
+        _glfwInputChar(window, codepoint, getKeyMods(), GLFW_TRUE);
+    }
+}
+
+// [Hazel] Reports the input method's composition, with the caret it gives in UTF-16 units
+// turned into a byte offset in the UTF-8.
+static void inputImeComposition(_GLFWwindow* window, HIMC context)
+{
+    int length = 0;
+    WCHAR* text = getImeString(context, GCS_COMPSTR, &length);
+    if (!text)
+    {
+        _glfwInputPreedit(window, "", 0);
+        return;
+    }
+
+    LONG caret = ImmGetCompositionStringW(context, GCS_CURSORPOS, NULL, 0);
+    if (caret < 0 || caret > length)
+        caret = length;
+
+    char* utf8 = _glfwCreateUTF8FromWideStringWin32(text);
+    const int caretBytes = caret > 0
+        ? WideCharToMultiByte(CP_UTF8, 0, text, (int) caret, NULL, 0, NULL, NULL)
+        : 0;
+    if (utf8)
+        _glfwInputPreedit(window, utf8, caretBytes);
+
+    _glfw_free(utf8);
+    _glfw_free(text);
+}
+
 static LRESULT CALLBACK windowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     static RECT border_thickness = { 4, 4, 4, 4 };
@@ -765,6 +854,62 @@ static LRESULT CALLBACK windowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
                 break;
 
             return 0;
+        }
+
+        // [Hazel] With a preedit callback, the composition is the app's to draw: the system's
+        // composition window stays hidden, and the committed text is typed from here.
+        case WM_IME_SETCONTEXT:
+        {
+            if (window->callbacks.preedit)
+                lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
+            break;
+        }
+
+        case WM_IME_STARTCOMPOSITION:
+        {
+            if (window->callbacks.preedit)
+            {
+                placeImeWindows(window);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_IME_COMPOSITION:
+        {
+            if (!window->callbacks.preedit)
+                break;
+
+            HIMC context = ImmGetContext(hWnd);
+            if (context)
+            {
+                if (lParam & GCS_RESULTSTR)
+                {
+                    int length = 0;
+                    WCHAR* result = getImeString(context, GCS_RESULTSTR, &length);
+                    if (result)
+                        inputImeResult(window, result, length);
+                    _glfw_free(result);
+                }
+
+                // A result with no new composition ends this one, as does a composition
+                // cancelled down to nothing.
+                inputImeComposition(window, context);
+                ImmReleaseContext(hWnd, context);
+            }
+
+            placeImeWindows(window);
+            return 0;
+        }
+
+        case WM_IME_ENDCOMPOSITION:
+        {
+            if (window->callbacks.preedit)
+            {
+                _glfwInputPreedit(window, "", 0);
+                return 0;
+            }
+            break;
         }
 
         case WM_UNICHAR:
@@ -1750,9 +1895,47 @@ GLFWbool _glfwCreateWindowWin32(_GLFWwindow* window,
     return GLFW_TRUE;
 }
 
+void _glfwUpdateTextInputWin32(_GLFWwindow* window)
+{
+    HWND handle = window->win32.handle;
+    if (!handle)
+        return;
+
+    if (window->textInputEnabled)
+    {
+        if (window->win32.imeDisabled)
+        {
+            ImmAssociateContext(handle, window->win32.disabledImeContext);
+            window->win32.disabledImeContext = NULL;
+            window->win32.imeDisabled = GLFW_FALSE;
+        }
+
+        placeImeWindows(window);
+    }
+    else if (!window->win32.imeDisabled)
+    {
+        // A composition in progress is dropped, not committed.
+        HIMC context = ImmGetContext(handle);
+        if (context)
+        {
+            ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            ImmReleaseContext(handle, context);
+        }
+
+        window->win32.disabledImeContext = ImmAssociateContext(handle, NULL);
+        window->win32.imeDisabled = GLFW_TRUE;
+        _glfwInputPreedit(window, "", 0);
+    }
+}
+
 void _glfwDestroyWindowWin32(_GLFWwindow* window)
 {
     _glfwRevokeDropTargetWin32(window);
+
+    // [Hazel] The input context taken off while text input was off goes back to the window that
+    // owns it.
+    if (window->win32.imeDisabled && window->win32.handle)
+        ImmAssociateContext(window->win32.handle, window->win32.disabledImeContext);
 
     if (window->monitor)
         releaseMonitor(window);

@@ -303,6 +303,17 @@ void _glfwInputKey(_GLFWwindow* window, int key, int scancode, int action, int m
         window->callbacks.key((GLFWwindow*) window, key, scancode, action, mods);
 }
 
+// [Hazel] Notifies shared code of the input method's composition, empty once it ends
+//
+void _glfwInputPreedit(_GLFWwindow* window, const char* text, int caret)
+{
+    assert(window != NULL);
+    assert(text != NULL);
+
+    if (window->callbacks.preedit)
+        window->callbacks.preedit((GLFWwindow*) window, text, caret);
+}
+
 // Notifies shared code of a Unicode codepoint input event
 // The 'plain' parameter determines whether to emit a regular character event
 //
@@ -992,6 +1003,59 @@ GLFWAPI GLFWcharfun glfwSetCharCallback(GLFWwindow* handle, GLFWcharfun cbfun)
 
     _GLFW_SWAP(GLFWcharfun, window->callbacks.character, cbfun);
     return cbfun;
+}
+
+GLFWAPI GLFWpreeditfun glfwSetPreeditCallback(GLFWwindow* handle, GLFWpreeditfun cbfun)
+{
+    _GLFW_REQUIRE_INIT_OR_RETURN(NULL);
+
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+
+    _GLFW_SWAP(GLFWpreeditfun, window->callbacks.preedit, cbfun);
+
+    // Whether the platform draws its own composition window follows whether one is set.
+    if (_glfw.platform.updateTextInput)
+        _glfw.platform.updateTextInput(window);
+
+    return cbfun;
+}
+
+GLFWAPI void glfwSetTextInputEnabled(GLFWwindow* handle, int enabled)
+{
+    _GLFW_REQUIRE_INIT();
+
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+
+    enabled = enabled ? GLFW_TRUE : GLFW_FALSE;
+    if (window->textInputEnabled == enabled)
+        return;
+
+    window->textInputEnabled = enabled;
+    if (_glfw.platform.updateTextInput)
+        _glfw.platform.updateTextInput(window);
+}
+
+GLFWAPI void glfwSetTextInputRect(GLFWwindow* handle, int x, int y, int width, int height)
+{
+    _GLFW_REQUIRE_INIT();
+
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+
+    if (window->textInputRect[0] == x && window->textInputRect[1] == y &&
+        window->textInputRect[2] == width && window->textInputRect[3] == height)
+    {
+        return;
+    }
+
+    window->textInputRect[0] = x;
+    window->textInputRect[1] = y;
+    window->textInputRect[2] = width;
+    window->textInputRect[3] = height;
+    if (_glfw.platform.updateTextInput)
+        _glfw.platform.updateTextInput(window);
 }
 
 GLFWAPI GLFWcharmodsfun glfwSetCharModsCallback(GLFWwindow* handle, GLFWcharmodsfun cbfun)

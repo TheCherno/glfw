@@ -59,6 +59,7 @@
 // Marker mime for self-initiated toplevel drags; no payload transferred.
 #define GLFW_WAYLAND_WINDOW_DRAG_MIME "application/x.glfw-window-drag"
 #include "cursor-shape-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 
 #define GLFW_BORDER_SIZE    4
 #define GLFW_CAPTION_HEIGHT 24
@@ -3310,6 +3311,230 @@ static const struct wl_callback_listener frameCallbackListener =
     callbackHandleFrame
 };
 
+// [Hazel] text-input-unstable-v3: the input method's composition and committed text for the
+// window the seat's text input is in. Enabled there while the window takes text
+// (glfwSetTextInputEnabled), at the caret glfwSetTextInputRect gives.
+
+static void clearPendingTextInput(void)
+{
+    _glfw_free(_glfw.wl.pendingPreedit);
+    _glfw_free(_glfw.wl.pendingCommit);
+    _glfw.wl.pendingPreedit = NULL;
+    _glfw.wl.pendingCommit = NULL;
+    _glfw.wl.pendingPreeditCaret = 0;
+}
+
+// Ends a composition the window was shown, for one the input method won't finish.
+static void endShownPreedit(_GLFWwindow* window)
+{
+    if (_glfw.wl.preeditShown)
+    {
+        _glfw.wl.preeditShown = GLFW_FALSE;
+        if (window)
+            _glfwInputPreedit(window, "", 0);
+    }
+}
+
+// Decodes one UTF-8 sequence at *text, moving past it. Returns 0 at the end or on a bad byte.
+static uint32_t decodeUTF8(const char** text)
+{
+    const unsigned char* s = (const unsigned char*) *text;
+    uint32_t codepoint = 0;
+    int extra = 0;
+
+    if (s[0] == 0)
+        return 0;
+    else if (s[0] < 0x80)
+        codepoint = s[0];
+    else if ((s[0] & 0xe0) == 0xc0)
+        codepoint = s[0] & 0x1f, extra = 1;
+    else if ((s[0] & 0xf0) == 0xe0)
+        codepoint = s[0] & 0x0f, extra = 2;
+    else if ((s[0] & 0xf8) == 0xf0)
+        codepoint = s[0] & 0x07, extra = 3;
+    else
+        return 0;
+
+    for (int i = 1; i <= extra; i++)
+    {
+        if ((s[i] & 0xc0) != 0x80)
+            return 0;
+        codepoint = (codepoint << 6) | (s[i] & 0x3f);
+    }
+
+    *text += extra + 1;
+    return codepoint;
+}
+
+static void textInputHandleEnter(void* userData,
+                                 struct zwp_text_input_v3* textInput,
+                                 struct wl_surface* surface)
+{
+    _glfw.wl.textInputWindow = NULL;
+    _glfw.wl.textInputActive = GLFW_FALSE;
+    if (!surface || wl_proxy_get_tag((struct wl_proxy*) surface) != &_glfw.wl.tag)
+        return;
+
+    _GLFWwindow* window = wl_surface_get_user_data(surface);
+    if (surface != window->wl.surface)
+        return;
+
+    _glfw.wl.textInputWindow = window;
+    _glfwUpdateTextInputWayland(window);
+}
+
+static void textInputHandleLeave(void* userData,
+                                 struct zwp_text_input_v3* textInput,
+                                 struct wl_surface* surface)
+{
+    _GLFWwindow* window = _glfw.wl.textInputWindow;
+    if (_glfw.wl.textInputActive)
+    {
+        zwp_text_input_v3_disable(textInput);
+        zwp_text_input_v3_commit(textInput);
+    }
+
+    _glfw.wl.textInputWindow = NULL;
+    _glfw.wl.textInputActive = GLFW_FALSE;
+    clearPendingTextInput();
+    endShownPreedit(window);
+}
+
+static void textInputHandlePreeditString(void* userData,
+                                         struct zwp_text_input_v3* textInput,
+                                         const char* text,
+                                         int32_t cursorBegin,
+                                         int32_t cursorEnd)
+{
+    _glfw_free(_glfw.wl.pendingPreedit);
+    _glfw.wl.pendingPreedit = text ? _glfw_strdup(text) : NULL;
+
+    // -1 hides the cursor, which leaves it at the end.
+    const int length = text ? (int) strlen(text) : 0;
+    _glfw.wl.pendingPreeditCaret = cursorBegin < 0 || cursorBegin > length ? length : cursorBegin;
+}
+
+static void textInputHandleCommitString(void* userData,
+                                        struct zwp_text_input_v3* textInput,
+                                        const char* text)
+{
+    _glfw_free(_glfw.wl.pendingCommit);
+    _glfw.wl.pendingCommit = text ? _glfw_strdup(text) : NULL;
+}
+
+static void textInputHandleDeleteSurroundingText(void* userData,
+                                                 struct zwp_text_input_v3* textInput,
+                                                 uint32_t beforeLength,
+                                                 uint32_t afterLength)
+{
+    // Surrounding text is never sent, so there's none to delete.
+}
+
+static void textInputHandleDone(void* userData,
+                                struct zwp_text_input_v3* textInput,
+                                uint32_t serial)
+{
+    _GLFWwindow* window = _glfw.wl.textInputWindow;
+    if (!window)
+    {
+        clearPendingTextInput();
+        return;
+    }
+
+    // The composition goes before what it committed is typed, as each done replaces it.
+    const char* preedit = _glfw.wl.pendingPreedit ? _glfw.wl.pendingPreedit : "";
+    const int caret = _glfw.wl.pendingPreeditCaret;
+    char* commit = _glfw.wl.pendingCommit;
+    _glfw.wl.pendingCommit = NULL;
+
+    if (preedit[0] || _glfw.wl.preeditShown)
+    {
+        _glfw.wl.preeditShown = preedit[0] != 0;
+        _glfwInputPreedit(window, preedit, caret);
+    }
+
+    if (commit)
+    {
+        const int mods = _glfw.wl.xkb.modifiers;
+        const char* cursor = commit;
+        uint32_t codepoint;
+        while ((codepoint = decodeUTF8(&cursor)) != 0)
+            _glfwInputChar(window, codepoint, mods, GLFW_TRUE);
+        _glfw_free(commit);
+    }
+
+    _glfw_free(_glfw.wl.pendingPreedit);
+    _glfw.wl.pendingPreedit = NULL;
+    _glfw.wl.pendingPreeditCaret = 0;
+}
+
+static const struct zwp_text_input_v3_listener textInputListener =
+{
+    textInputHandleEnter,
+    textInputHandleLeave,
+    textInputHandlePreeditString,
+    textInputHandleCommitString,
+    textInputHandleDeleteSurroundingText,
+    textInputHandleDone,
+};
+
+void _glfwCreateTextInputWayland(void)
+{
+    if (_glfw.wl.textInput || !_glfw.wl.textInputManager || !_glfw.wl.seat)
+        return;
+
+    _glfw.wl.textInput =
+        zwp_text_input_manager_v3_get_text_input(_glfw.wl.textInputManager, _glfw.wl.seat);
+    zwp_text_input_v3_add_listener(_glfw.wl.textInput, &textInputListener, NULL);
+}
+
+void _glfwDestroyTextInputWayland(void)
+{
+    if (_glfw.wl.textInput)
+        zwp_text_input_v3_destroy(_glfw.wl.textInput);
+
+    _glfw.wl.textInput = NULL;
+    _glfw.wl.textInputWindow = NULL;
+    _glfw.wl.textInputActive = GLFW_FALSE;
+    clearPendingTextInput();
+}
+
+void _glfwUpdateTextInputWayland(_GLFWwindow* window)
+{
+    struct zwp_text_input_v3* textInput = _glfw.wl.textInput;
+    if (!textInput || _glfw.wl.textInputWindow != window)
+        return;
+
+    if (window->textInputEnabled)
+    {
+        // Enabling resets the input method's state, so only as it turns on. Every later change is
+        // just the caret.
+        if (!_glfw.wl.textInputActive)
+        {
+            zwp_text_input_v3_enable(textInput);
+            zwp_text_input_v3_set_content_type(textInput,
+                                               ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
+                                               ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
+        }
+
+        zwp_text_input_v3_set_cursor_rectangle(textInput,
+                                               window->textInputRect[0],
+                                               window->textInputRect[1],
+                                               window->textInputRect[2],
+                                               window->textInputRect[3]);
+        zwp_text_input_v3_commit(textInput);
+        _glfw.wl.textInputActive = GLFW_TRUE;
+    }
+    else if (_glfw.wl.textInputActive)
+    {
+        zwp_text_input_v3_disable(textInput);
+        zwp_text_input_v3_commit(textInput);
+        _glfw.wl.textInputActive = GLFW_FALSE;
+        clearPendingTextInput();
+        endShownPreedit(window);
+    }
+}
+
 void _glfwAddSeatListenerWayland(struct wl_seat* seat)
 {
     wl_seat_add_listener(seat, &seatListener, NULL);
@@ -3435,6 +3660,14 @@ GLFWbool _glfwCreateWindowWayland(_GLFWwindow* window,
 
 void _glfwDestroyWindowWayland(_GLFWwindow* window)
 {
+    // [Hazel] The text input's enter named this window's surface, which goes now.
+    if (_glfw.wl.textInputWindow == window)
+    {
+        _glfw.wl.textInputWindow = NULL;
+        _glfw.wl.textInputActive = GLFW_FALSE;
+        _glfw.wl.preeditShown = GLFW_FALSE;
+    }
+
     // Detach from any active drag session so end-of-drag callbacks don't
     // touch a freed window.
     if (_glfw.wl.toplevelDragSession.window == window)
