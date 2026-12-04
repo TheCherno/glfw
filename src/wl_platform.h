@@ -69,6 +69,10 @@ typedef struct wl_proxy* (* PFN_wl_proxy_marshal_flags)(struct wl_proxy*,uint32_
 typedef void* (* PFN_wl_proxy_create_wrapper)(void*);
 typedef void (* PFN_wl_proxy_wrapper_destroy)(void*);
 typedef void (* PFN_wl_proxy_set_queue)(struct wl_proxy*,struct wl_event_queue*);
+// [Hazel] How many configures a window with deferred acks holds before acking the oldest anyway,
+// as one that isn't presenting (hidden, minimized) still has to answer them.
+#define _GLFW_WAYLAND_MAX_UNACKED_CONFIGURES 16
+
 #define wl_display_flush _glfw.wl.client.display_flush
 #define wl_display_cancel_read _glfw.wl.client.display_cancel_read
 #define wl_display_dispatch_pending _glfw.wl.client.display_dispatch_pending
@@ -433,6 +437,16 @@ typedef struct _GLFWwindowWayland
         struct libdecor_frame*  frame;
     } libdecor;
 
+    // [Hazel] Configures not yet acked, oldest first, with the size each left the window at, while
+    // acks wait for the app to present a frame laid out at that size
+    // (glfwSetWindowConfigureAckDeferred).
+    GLFWbool                    configureAckDeferred;
+    struct {
+        uint32_t                serial;
+        int                     width, height;
+    } unackedConfigures[_GLFW_WAYLAND_MAX_UNACKED_CONFIGURES];
+    int                         unackedConfigureCount;
+
     double                      cursorPosX, cursorPosY;
 
     char*                       appId;
@@ -776,6 +790,8 @@ void _glfwSetWindowTitleWayland(_GLFWwindow* window, const char* title);
 void _glfwSetWindowIconWayland(_GLFWwindow* window, int count, const GLFWimage* images);
 void _glfwGetWindowPosWayland(_GLFWwindow* window, int* xpos, int* ypos);
 void _glfwSetWindowPosWayland(_GLFWwindow* window, int xpos, int ypos);
+void _glfwSetWindowConfigureAckDeferredWayland(_GLFWwindow* window, GLFWbool deferred);
+void _glfwAckWindowConfigureWayland(_GLFWwindow* window, int width, int height);
 void _glfwGetWindowSizeWayland(_GLFWwindow* window, int* width, int* height);
 void _glfwSetWindowSizeWayland(_GLFWwindow* window, int width, int height);
 void _glfwSetWindowSizeLimitsWayland(_GLFWwindow* window, int minwidth, int minheight, int maxwidth, int maxheight);

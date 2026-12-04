@@ -813,7 +813,9 @@ static GLFWbool resizeWindow(_GLFWwindow* window, int width, int height)
 
     resizeFramebuffer(window);
 
-    if (window->wl.scalingViewport)
+    // [Hazel] With deferred acks the viewport moves with the frame laid out at this size
+    // (_glfwAckWindowConfigureWayland), or the frame still to come at the old size is stretched.
+    if (window->wl.scalingViewport && !window->wl.configureAckDeferred)
     {
         wp_viewport_set_destination(window->wl.scalingViewport,
                                     window->wl.width,
@@ -1088,6 +1090,25 @@ static void xdgToplevelHandleConfigure(void* userData,
     }
 }
 
+// [Hazel] Holds the configure `serial`, which left the window at its current size, for
+// _glfwAckWindowConfigureWayland. Full, it acks the oldest held now.
+static void holdConfigureAck(_GLFWwindow* window, uint32_t serial)
+{
+    if (window->wl.unackedConfigureCount == _GLFW_WAYLAND_MAX_UNACKED_CONFIGURES)
+    {
+        xdg_surface_ack_configure(window->wl.xdg.surface, window->wl.unackedConfigures[0].serial);
+        window->wl.unackedConfigureCount--;
+        memmove(window->wl.unackedConfigures,
+                window->wl.unackedConfigures + 1,
+                sizeof(window->wl.unackedConfigures[0]) * window->wl.unackedConfigureCount);
+    }
+
+    const int index = window->wl.unackedConfigureCount++;
+    window->wl.unackedConfigures[index].serial = serial;
+    window->wl.unackedConfigures[index].width = window->wl.width;
+    window->wl.unackedConfigures[index].height = window->wl.height;
+}
+
 static void xdgToplevelHandleClose(void* userData,
                                    struct xdg_toplevel* toplevel)
 {
@@ -1107,7 +1128,11 @@ static void xdgSurfaceHandleConfigure(void* userData,
 {
     _GLFWwindow* window = userData;
 
-    xdg_surface_ack_configure(surface, serial);
+    // [Hazel] The first configure is answered as it comes, as a buffer can't be attached before
+    // it's acked. Later ones wait for a frame laid out at their size, once the size is known below.
+    const GLFWbool deferAck = window->wl.configureAckDeferred && window->wl.visible;
+    if (!deferAck)
+        xdg_surface_ack_configure(surface, serial);
 
     if (window->wl.activated != window->wl.pending.activated)
     {
@@ -1153,6 +1178,9 @@ static void xdgSurfaceHandleConfigure(void* userData,
         if (window->wl.visible)
             _glfwInputWindowDamage(window);
     }
+
+    if (deferAck)
+        holdConfigureAck(window, serial);
 
     if (!window->wl.visible)
     {
@@ -1794,6 +1822,7 @@ static void destroyShellObjects(_GLFWwindow* window)
         wl_callback_destroy(window->wl.mappedCallback);
 
     window->wl.libdecor.frame = NULL;
+    window->wl.unackedConfigureCount = 0;
     window->wl.xdg.decoration = NULL;
     window->wl.xdg.decorationMode = 0;
     window->wl.xdg.popup = NULL;
@@ -3514,6 +3543,59 @@ void _glfwGetWindowPosWayland(_GLFWwindow* window, int* xpos, int* ypos)
     {
         if (xpos) *xpos = window->wl.pendingPosX;
         if (ypos) *ypos = window->wl.pendingPosY;
+    }
+}
+
+void _glfwSetWindowConfigureAckDeferredWayland(_GLFWwindow* window, GLFWbool deferred)
+{
+    // libdecor acks inside its own commit, with a configuration it frees as the configure ends.
+    if (_glfw.wl.libdecor.context)
+        deferred = GLFW_FALSE;
+
+    window->wl.configureAckDeferred = deferred;
+
+    // Turned off, what's held is answered now, and the viewport catches up with the size.
+    if (!deferred)
+    {
+        _glfwAckWindowConfigureWayland(window, window->wl.width, window->wl.height);
+        if (window->wl.unackedConfigureCount > 0)
+        {
+            const int newest = window->wl.unackedConfigureCount - 1;
+            xdg_surface_ack_configure(window->wl.xdg.surface, window->wl.unackedConfigures[newest].serial);
+            window->wl.unackedConfigureCount = 0;
+        }
+    }
+}
+
+void _glfwAckWindowConfigureWayland(_GLFWwindow* window, int width, int height)
+{
+    // The buffer about to be committed is shown at the size it was laid out for.
+    if (window->wl.scalingViewport && width > 0 && height > 0)
+        wp_viewport_set_destination(window->wl.scalingViewport, width, height);
+
+    // A popup's configures are acked as they come.
+    if (!window->wl.xdg.surface || window->wl.xdg.popup)
+        return;
+
+    // The newest configure that left the window at that size. Acking it skips every older one,
+    // which the compositor reads as answered too.
+    int match = -1;
+    for (int i = 0; i < window->wl.unackedConfigureCount; i++)
+    {
+        if (window->wl.unackedConfigures[i].width == width &&
+            window->wl.unackedConfigures[i].height == height)
+        {
+            match = i;
+        }
+    }
+
+    if (match >= 0)
+    {
+        xdg_surface_ack_configure(window->wl.xdg.surface, window->wl.unackedConfigures[match].serial);
+        window->wl.unackedConfigureCount -= match + 1;
+        memmove(window->wl.unackedConfigures,
+                window->wl.unackedConfigures + match + 1,
+                sizeof(window->wl.unackedConfigures[0]) * window->wl.unackedConfigureCount);
     }
 }
 

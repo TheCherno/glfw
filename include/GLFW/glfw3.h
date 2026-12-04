@@ -3645,6 +3645,27 @@ GLFWAPI void glfwSetWindowPos(GLFWwindow* window, int xpos, int ypos);
  */
 GLFWAPI void glfwSetPopupParent(GLFWwindow* window, GLFWwindow* parent);
 
+/*! @brief [Hazel] Holds the window's configure acks until glfwAckWindowConfigure.
+ *
+ *  On Wayland, GLFW acks a configure as it arrives, and with fractional scaling moves the
+ *  surface's viewport to the new size at once. The next buffer the app presents was usually laid
+ *  out for the old size, so the compositor shows it stretched for a frame. With this set, GLFW
+ *  still reports the new size at once, but acks the configure, and moves the viewport, only when
+ *  glfwAckWindowConfigure says a frame laid out at that size is about to be presented. The
+ *  window's first configure is still acked as it arrives. A no-op elsewhere and with libdecor,
+ *  which acks inside its own commit.
+ */
+GLFWAPI void glfwSetWindowConfigureAckDeferred(GLFWwindow* window, int deferred);
+
+/*! @brief [Hazel] Says the next buffer presented was laid out at `width` x `height`.
+ *
+ *  Called before each present of a window whose acks are deferred
+ *  (glfwSetWindowConfigureAckDeferred), with the size, in window coordinates, the frame was laid
+ *  out at. Acks the newest configure for that size, which skips any older, and sets the viewport
+ *  to that size, so the commit that follows answers the configure exactly.
+ */
+GLFWAPI void glfwAckWindowConfigure(GLFWwindow* window, int width, int height);
+
 /*! @brief Retrieves the size of the content area of the specified window.
  *
  *  This function retrieves the size, in screen coordinates, of the content area

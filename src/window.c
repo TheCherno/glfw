@@ -627,6 +627,28 @@ GLFWAPI void glfwSetPopupParent(GLFWwindow* handle, GLFWwindow* parentHandle)
     window->popupParent = parentHandle ? (_GLFWwindow*) parentHandle : NULL;
 }
 
+GLFWAPI void glfwSetWindowConfigureAckDeferred(GLFWwindow* handle, int deferred)
+{
+    _GLFW_REQUIRE_INIT();
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+#if defined(_GLFW_WAYLAND)
+    if (_glfw.platform.platformID == GLFW_PLATFORM_WAYLAND)
+        _glfwSetWindowConfigureAckDeferredWayland(window, deferred ? GLFW_TRUE : GLFW_FALSE);
+#endif
+}
+
+GLFWAPI void glfwAckWindowConfigure(GLFWwindow* handle, int width, int height)
+{
+    _GLFW_REQUIRE_INIT();
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+#if defined(_GLFW_WAYLAND)
+    if (_glfw.platform.platformID == GLFW_PLATFORM_WAYLAND)
+        _glfwAckWindowConfigureWayland(window, width, height);
+#endif
+}
+
 GLFWAPI void glfwGetWindowSize(GLFWwindow* handle, int* width, int* height)
 {
     if (width)
