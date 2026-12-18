@@ -650,6 +650,29 @@ GLFWAPI void glfwAckWindowConfigure(GLFWwindow* handle, int width, int height)
 #endif
 }
 
+GLFWAPI void glfwRequestWindowFrame(GLFWwindow* handle)
+{
+    _GLFW_REQUIRE_INIT();
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+#if defined(_GLFW_WAYLAND)
+    if (_glfw.platform.platformID == GLFW_PLATFORM_WAYLAND)
+        _glfwRequestWindowFrameWayland(window);
+#endif
+}
+
+GLFWAPI int glfwIsWindowFrameReady(GLFWwindow* handle)
+{
+    _GLFW_REQUIRE_INIT_OR_RETURN(GLFW_TRUE);
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    assert(window != NULL);
+#if defined(_GLFW_WAYLAND)
+    if (_glfw.platform.platformID == GLFW_PLATFORM_WAYLAND)
+        return _glfwIsWindowFrameReadyWayland(window);
+#endif
+    return GLFW_TRUE;
+}
+
 GLFWAPI void glfwGetWindowSize(GLFWwindow* handle, int* width, int* height)
 {
     if (width)

@@ -3677,6 +3677,21 @@ GLFWAPI void glfwSetWindowConfigureAckDeferred(GLFWwindow* window, int deferred)
  */
 GLFWAPI void glfwAckWindowConfigure(GLFWwindow* window, int width, int height);
 
+/*! @brief [Hazel] Asks the compositor to say when it has shown the next buffer presented.
+ *
+ *  Called before each present. On Wayland, until the compositor answers,
+ *  glfwIsWindowFrameReady is false and another present would only be queued behind this one; the
+ *  answer arrives as an event, ending a glfwWaitEvents. The compositor doesn't answer for a window
+ *  it isn't showing, such as one covered by another, so an app that presents only to ready windows
+ *  never waits on a hidden one. A no-op elsewhere.
+ */
+GLFWAPI void glfwRequestWindowFrame(GLFWwindow* window);
+
+/*! @brief [Hazel] Whether the compositor has shown the buffer glfwRequestWindowFrame was last
+ *  called for, so the window is ready for another. Always true off Wayland.
+ */
+GLFWAPI int glfwIsWindowFrameReady(GLFWwindow* window);
+
 /*! @brief Retrieves the size of the content area of the specified window.
  *
  *  This function retrieves the size, in screen coordinates, of the content area

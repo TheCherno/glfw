@@ -1822,6 +1822,12 @@ static void destroyShellObjects(_GLFWwindow* window)
     if (window->wl.mappedCallback)
         wl_callback_destroy(window->wl.mappedCallback);
 
+    // [Hazel] A hidden window's last frame may never be shown, so its answer never comes; shown
+    // again, it starts ready.
+    if (window->wl.presentedCallback)
+        wl_callback_destroy(window->wl.presentedCallback);
+    window->wl.presentedCallback = NULL;
+
     window->wl.libdecor.frame = NULL;
     window->wl.unackedConfigureCount = 0;
     window->wl.xdg.decoration = NULL;
@@ -3798,6 +3804,36 @@ void _glfwSetWindowConfigureAckDeferredWayland(_GLFWwindow* window, GLFWbool def
             window->wl.unackedConfigureCount = 0;
         }
     }
+}
+
+static void presentedHandleDone(void* userData, struct wl_callback* callback, uint32_t data)
+{
+    _GLFWwindow* window = userData;
+    wl_callback_destroy(callback);
+    window->wl.presentedCallback = NULL;
+}
+
+static const struct wl_callback_listener presentedListener =
+{
+    presentedHandleDone
+};
+
+void _glfwRequestWindowFrameWayland(_GLFWwindow* window)
+{
+    // One still to come is answered with the next frame shown anyway.
+    if (window->wl.presentedCallback || !window->wl.surface)
+        return;
+
+    // wl_surface.frame is part of the surface's pending state, so it goes with the commit the
+    // app's next present makes.
+    window->wl.presentedCallback = wl_surface_frame(window->wl.surface);
+    if (window->wl.presentedCallback)
+        wl_callback_add_listener(window->wl.presentedCallback, &presentedListener, window);
+}
+
+GLFWbool _glfwIsWindowFrameReadyWayland(_GLFWwindow* window)
+{
+    return window->wl.presentedCallback == NULL;
 }
 
 void _glfwAckWindowConfigureWayland(_GLFWwindow* window, int width, int height)

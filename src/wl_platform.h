@@ -426,6 +426,10 @@ typedef struct _GLFWwindowWayland
     GLFWbool                    mapped;
     struct wl_callback*         mappedCallback;
 
+    // [Hazel] The compositor's answer to glfwRequestWindowFrame, still to come. Not ready for
+    // another frame while it is.
+    struct wl_callback*         presentedCallback;
+
     // GLFW_FOCUSED was false at create time, i.e. a secondary window.
     GLFWbool                    createdUnfocused;
 
@@ -803,6 +807,8 @@ void _glfwGetWindowPosWayland(_GLFWwindow* window, int* xpos, int* ypos);
 void _glfwSetWindowPosWayland(_GLFWwindow* window, int xpos, int ypos);
 void _glfwSetWindowConfigureAckDeferredWayland(_GLFWwindow* window, GLFWbool deferred);
 void _glfwAckWindowConfigureWayland(_GLFWwindow* window, int width, int height);
+void _glfwRequestWindowFrameWayland(_GLFWwindow* window);
+GLFWbool _glfwIsWindowFrameReadyWayland(_GLFWwindow* window);
 void _glfwGetWindowSizeWayland(_GLFWwindow* window, int* width, int* height);
 void _glfwSetWindowSizeWayland(_GLFWwindow* window, int width, int height);
 void _glfwSetWindowSizeLimitsWayland(_GLFWwindow* window, int minwidth, int minheight, int maxwidth, int maxheight);
